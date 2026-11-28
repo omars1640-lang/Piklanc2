@@ -2,6 +2,7 @@ import {
   collection, getCountFromServer, getDocs, limit, orderBy, query, startAfter, where
 } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import { db } from "./firebase.js";
+import { articleCover } from "./article-media.js";
 
 const PAGE_SIZE = 9;
 const state = {
@@ -24,10 +25,6 @@ function formatDate(value) {
 
 function readTime(article) {
   return Number(article.readingMinutes || Math.max(2, Math.ceil(String(article.body || "").trim().split(/\s+/).filter(Boolean).length / 180)));
-}
-
-function coverStyle(url) {
-  return url ? `url("${String(url).replace(/"/g, "%22")}")` : "";
 }
 
 function statsNode(article) {
@@ -53,9 +50,7 @@ function renderFeatured(article) {
     featured.replaceChildren();
     return;
   }
-  const cover = document.createElement("div");
-  cover.className = "featured-cover";
-  cover.style.backgroundImage = coverStyle(article.coverUrl);
+  const cover = articleCover(article, "featured-cover", true);
   const copy = document.createElement("div");
   copy.className = "featured-copy";
   const category = document.createElement("span");
@@ -79,9 +74,7 @@ function articleCard(article) {
   card.className = "article-card";
   const link = document.createElement("a");
   link.href = `article.html?id=${encodeURIComponent(article.id)}`;
-  const cover = document.createElement("div");
-  cover.className = "article-cover";
-  cover.style.backgroundImage = coverStyle(article.coverUrl);
+  const cover = articleCover(article, "article-cover");
   const copy = document.createElement("div");
   copy.className = "article-card-copy";
   const category = document.createElement("span");
@@ -171,7 +164,9 @@ function queryParts(includePaging = true, page = state.page) {
 async function loadPage(page = 1) {
   if (state.loading || page < 1 || (page > 1 && !state.cursors[page - 1])) return;
   state.loading = true;
-  grid.innerHTML = '<div class="blog-state">جاري تحميل المقالات...</div>';
+  const preserveServerContent = grid.dataset.serverRendered === "true";
+  let loaded = false;
+  if (!preserveServerContent) grid.innerHTML = '<div class="blog-state">جاري تحميل المقالات...</div>';
   try {
     const [snapshot, countSnapshot] = await Promise.all([
       getDocs(query(collection(db, "articles"), ...queryParts(true, page))),
@@ -183,13 +178,19 @@ async function loadPage(page = 1) {
     state.total = countSnapshot.data().count;
     state.hasMore = snapshot.docs.length > PAGE_SIZE;
     if (state.hasMore && visible.length) state.cursors[page] = visible.at(-1);
+    loaded = true;
   } catch (error) {
     console.error("Unable to load articles", error);
-    state.articles = [];
-    state.total = 0;
+    if (!preserveServerContent) {
+      state.articles = [];
+      state.total = 0;
+    }
   } finally {
     state.loading = false;
-    render();
+    if (loaded || !preserveServerContent) {
+      grid.dataset.serverRendered = "false";
+      render();
+    }
   }
 }
 

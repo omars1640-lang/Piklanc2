@@ -51,7 +51,7 @@
         <div class="article-meta" id="articleMeta"></div>
       </header>
 
-      <div class="article-cover" id="articleCover" hidden></div>
+      <div class="article-cover" id="articleCover" hidden><img id="articleCoverImage" alt="" width="1600" height="900" fetchpriority="high" decoding="async"></div>
 
       <div class="article-layout">
         <aside class="article-share-rail" aria-label="التفاعل مع المقال">
@@ -67,6 +67,11 @@
           </div>
         </div>
       </div>
+
+      <section class="article-related" id="relatedArticles" aria-labelledby="relatedArticlesTitle" hidden>
+        <h2 id="relatedArticlesTitle">مقالات ذات صلة</h2>
+        <div class="article-related-grid" id="relatedArticlesGrid"></div>
+      </section>
 
       <section class="comments-section">
         <div class="comments-heading"><div><span>النقاش</span><h2>التعليقات</h2></div><b id="commentsCount">0</b></div>

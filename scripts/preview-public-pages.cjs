@@ -15,7 +15,36 @@ function decode(value) {
   if ("mapValue" in value) return Object.fromEntries(Object.entries(value.mapValue.fields || {}).map(([key, item]) => [key, decode(item)]));
   return null;
 }
-const database = { doc(key) {
+const database = { collection(name) {
+  if (name !== "articles") throw new Error("Preview collection not allowed");
+  const structuredQuery = { from: [{ collectionId: name }] };
+  const filters = [];
+  const q = {
+    where(field, op, value) {
+      if (op !== "==" || !["status", "featured"].includes(field)) throw new Error("Preview filter not allowed");
+      filters.push({ fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: typeof value === "boolean" ? { booleanValue: value } : { stringValue: value } } });
+      return q;
+    },
+    orderBy(field, direction) { structuredQuery.orderBy = [{ field: { fieldPath: field }, direction: direction === "desc" ? "DESCENDING" : "ASCENDING" }]; return q; },
+    limit(value) { if (value > 12) throw new Error("Preview limit exceeded"); structuredQuery.limit = value; return q; },
+    select(...fields) { structuredQuery.select = { fields: fields.map(fieldPath => ({ fieldPath })) }; return q; },
+    count() { return { get: () => run(true) }; },
+    get: () => run(false)
+  };
+  async function run(count) {
+    if (!filters.some(filter => filter.fieldFilter.field.fieldPath === "status" && filter.fieldFilter.value.stringValue === "published")) throw new Error("Preview published filter required");
+    structuredQuery.where = filters.length === 1 ? filters[0] : { compositeFilter: { op: "AND", filters } };
+    const result = await fetch(`https://firestore.googleapis.com/v1/projects/piklance-c2651/databases/(default)/documents:${count ? "runAggregationQuery" : "runQuery"}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(10000),
+      body: JSON.stringify(count ? { structuredAggregationQuery: { structuredQuery, aggregations: [{ alias: "total", count: {} }] } } : { structuredQuery })
+    });
+    if (!result.ok) throw new Error(`Public preview query returned ${result.status}: ${(await result.json()).error?.message || ""}`);
+    const rows = await result.json();
+    if (count) return { data: () => ({ count: Number(rows[0]?.result?.aggregateFields?.total?.integerValue || 0) }) };
+    return { docs: rows.filter(row => row.document).map(row => ({ id: row.document.name.split("/").at(-1), data: () => Object.fromEntries(Object.entries(row.document.fields || {}).map(([key, value]) => [key, decode(value)])) })) };
+  }
+  return q;
+}, doc(key) {
   if (!/^(?:platformSettings\/general|(?:articles|articleBodies|services|publicProfiles)\/[A-Za-z0-9_-]{1,128})$/.test(key)) throw new Error("Preview read not allowed");
   return { async get() {
     const result = await fetch(`https://firestore.googleapis.com/v1/projects/piklance-c2651/databases/(default)/documents/${key}`, { signal: AbortSignal.timeout(10000) });

@@ -24,6 +24,12 @@ function searchTokens(...values) {
   return [...new Set(words)].slice(0, 80);
 }
 
+function articleSeo(data = {}, current = {}) {
+  return Object.fromEntries([["seoTitle", 160], ["seoDescription", 300], ["coverAlt", 200]].map(([field, max]) => [
+    field, cleanText(typeof data[field] === "string" ? data[field] : current[field], max)
+  ]));
+}
+
 function auditData(admin, action, article, reason = "") {
   return {
     action,
@@ -143,6 +149,7 @@ exports.saveArticle = onCall({ region: REGION, enforceAppCheck: process.env.ENFO
       coverUrl,
       coverPath,
       excerpt,
+      ...articleSeo(request.data, current),
       status,
       featured: Boolean(request.data?.featured),
       authorUid: current.authorUid || admin.id,
@@ -166,7 +173,7 @@ exports.saveArticle = onCall({ region: REGION, enforceAppCheck: process.env.ENFO
 
     transaction.set(articleRef, metadata, { merge: true });
     transaction.set(bodyRef, { body, version: Number(current.contentVersion || 0) + 1, updatedAt: now, updatedBy: admin.id }, { merge: true });
-    transaction.set(revisionRef, { body, title, excerpt, status, createdAt: now, createdBy: admin.id });
+    transaction.set(revisionRef, { body, title, excerpt, status, seoTitle: metadata.seoTitle, seoDescription: metadata.seoDescription, coverAlt: metadata.coverAlt, createdAt: now, createdBy: admin.id });
     transaction.set(categoryRef, { name: category, active: true, updatedAt: now }, { merge: true });
     transaction.set(auditRef, auditData(admin, articleSnapshot.exists ? "update_article" : "create_article", { id: articleId, title }, status));
     const response = { ok: true, articleId, created: !articleSnapshot.exists };
@@ -359,4 +366,4 @@ exports.purgeExpiredArticles = onSchedule({
   console.log(`Purged ${expired.size} expired articles`);
 });
 
-module.exports._test = { slugify, searchTokens };
+module.exports._test = { slugify, searchTokens, articleSeo };

@@ -859,6 +859,9 @@ async function editArticle(article) {
   $("articleTags").value = Array.isArray(article.tags) ? article.tags.join("، ") : "";
   $("articleCoverUrl").value = article.coverUrl || "";
   $("articleExcerpt").value = article.excerpt || "";
+  $("articleSeoTitle").value = article.seoTitle || "";
+  $("articleSeoDescription").value = article.seoDescription || "";
+  $("articleCoverAlt").value = article.coverAlt || "";
   $("articleBody").value = body;
   $("articleFeatured").checked = Boolean(article.featured);
   $("articleCoverFile").value = "";
@@ -918,6 +921,9 @@ async function saveArticle(event) {
       coverUrl,
       coverPath,
       excerpt: $("articleExcerpt").value.trim(),
+      seoTitle: $("articleSeoTitle").value.trim(),
+      seoDescription: $("articleSeoDescription").value.trim(),
+      coverAlt: $("articleCoverAlt").value.trim(),
       body: $("articleBody").value.trim(),
       status,
       featured: $("articleFeatured").checked,

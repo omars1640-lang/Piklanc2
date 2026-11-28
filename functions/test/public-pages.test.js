@@ -3,6 +3,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const { createHash } = require("node:crypto");
+const vm = require("node:vm");
 const { _test: { createPublicPageHandler, publicImage, articleBody, markAccess } } = require("../lib/public-pages");
 const { ORIGIN, PAGE_DESCRIPTIONS, PUBLIC_PAGES } = require("../lib/public-page-config");
 const root = path.resolve(__dirname, "../..");
@@ -28,7 +29,28 @@ function database(overrides = {}, failurePath = "") {
     ...overrides
   };
   const calls = [];
-  return { calls, doc(key) {
+  return { calls, collection(name) {
+    const filters = [];
+    let max = Infinity;
+    const q = {
+      where(field, op, value) { assert.equal(op, "=="); filters.push([field, value]); return q; },
+      orderBy(field, direction) { assert.equal(field, "publishedAt"); assert.equal(direction, "desc"); return q; },
+      limit(value) { assert.ok(value <= 12); max = value; return q; },
+      select(...fields) { assert.ok(!fields.includes("body")); return q; },
+      count() { return { get: async () => ({ data: () => ({ count: matching().length }) }) }; },
+      async get() {
+        calls.push(`query:${name}:${max}`);
+        if (failurePath === `query:${name}`) throw new Error("QUERY FAILURE");
+        assert.ok(Number.isFinite(max), "Public list queries must always be bounded");
+        return { docs: matching().slice(0, max).map(([key, row]) => ({ id: key.split("/")[1], data: () => row })) };
+      }
+    };
+    function matching() {
+      return Object.entries(rows).filter(([key, row]) => key.startsWith(name + "/") && row && filters.every(([field, value]) => row[field] === value))
+        .sort((a, b) => new Date(b[1].publishedAt || 0) - new Date(a[1].publishedAt || 0));
+    }
+    return q;
+  }, doc(key) {
     calls.push(key);
     return { async get() {
       if (failurePath === key) throw new Error("INTERNAL FAILURE, DO NOT OUTPUT");
@@ -69,7 +91,7 @@ test("published article contains the complete visible body, real title, cover an
   assert.match(result.body, /<article class="article-page" id="articlePage">/);
   assert.match(result.body, /id="articleState" hidden/);
   assert.match(result.body, /<h2>البداية<\/h2>[\s\S]*<li>مثال أول<\/li>/);
-  assert.match(result.body, /background-image:url\('https:\/\/example.com\/cover.jpg'\)/);
+  assert.match(result.body, /<img id="articleCoverImage" src="https:\/\/example.com\/cover.jpg" alt="معرض أعمال للمبتدئين"/);
   assert.match(result.body, /"@type":"Article"/);
   assert.match(result.body, /href="https:\/\/piklance.com\/article.html\?id=article"/);
   assert.doesNotMatch(result.body, /SECRET|never-output@example/);
@@ -107,7 +129,7 @@ test("draft, archived, trashed and missing content never exposes the body or pri
 
 test("maintenance/prelaunch never query public content and retain the client admin/early-access guard", async () => {
   for (const mode of ["maintenance", "prelaunch"]) {
-    for (const route of ["/", "/article.html?id=article", "/service-details.html?id=service"]) {
+    for (const route of ["/", "/blog.html", "/article.html?id=article", "/service-details.html?id=service"]) {
       const db = database({ "platformSettings/general": { [`${mode}Mode`]: true } });
       const result = await request(handler(db), route);
       assert.equal(result.code, 503);
@@ -221,4 +243,62 @@ test("deployment templates are current, routes bypass static precedence, and pri
   assert.ok(csp.includes("frame-ancestors 'none'"));
   assert.ok(csp.includes("object-src 'none'"));
   assert.ok(!csp.includes("script-src *"));
+  assert.equal(fs.readFileSync(path.join(root, "functions/public-pages/article-format.cjs"), "utf8"), fs.readFileSync(path.join(root, "js/article-format.js"), "utf8"));
+});
+
+test("blog sends bounded published cards and a featured link in its initial HTML without private data", async () => {
+  const rows = Object.fromEntries(Array.from({ length: 20 }, (_, i) => [`articles/item${i}`, { ...article, title: `مقال ${i}`, featured: i === 0, publishedAt: new Date(2026, 10, 27 - i) }]));
+  const db = database({ ...rows, "articles/draft": { ...article, title: "SECRET_DRAFT", status: "draft", featured: true } });
+  const result = await request(handler(db), "/blog.html");
+  assert.equal(result.code, 200);
+  assert.equal((result.body.match(/class="article-card"/g) || []).length, 9);
+  assert.match(result.body, /data-server-rendered="true"/);
+  assert.match(result.body, /href="\/article.html\?id=item0"/);
+  assert.doesNotMatch(result.body, /SECRET_DRAFT|never-output@example|SECRET DRAFT TITLE|جاري تحميل المقالات/);
+  assert.ok(db.calls.includes("query:articles:9"));
+  assert.ok(db.calls.includes("query:articles:1"));
+});
+
+test("custom SEO metadata changes search tags, not visible article headings or the existing URL", async () => {
+  const result = await request(handler(database({ "articles/article": { ...article, seoTitle: "عنوان بحث خاص", seoDescription: "وصف بحث خاص", coverAlt: 'وصف "صورة" واضح' } })), "/article.html?id=article");
+  assert.match(result.body, /<title>عنوان بحث خاص<\/title>/);
+  assert.match(result.body, /name="description" content="وصف بحث خاص"/);
+  assert.match(result.body, /<h1 id="articleTitle">معرض أعمال للمبتدئين<\/h1>/);
+  assert.match(result.body, /alt="وصف &quot;صورة&quot; واضح"/);
+  assert.match(result.body, /rel="canonical" href="https:\/\/piklance.com\/article.html\?id=article"/);
+});
+
+test("body links support old plain URLs and Markdown, preserve punctuation, and never render raw HTML", () => {
+  const input = 'راجع [الخدمات](https://piklance.com/services.html) والرابط (https://example.com/a_(b)).\n<img src=x onerror=alert(1)>\n[خطر](javascript:alert(1))';
+  const output = articleBody(input);
+  assert.match(output, /<a href="https:\/\/piklance.com\/services.html" rel="noopener">الخدمات<\/a>/);
+  assert.match(output, /href="https:\/\/example.com\/a_\(b\)"/);
+  assert.match(output, /<\/a>\)\./);
+  assert.match(output, /&lt;img/);
+  assert.doesNotMatch(output, /<img|href="javascript:/);
+  assert.doesNotMatch(articleBody('https://user:pass@example.com/x'), /<a /);
+});
+
+test("related articles exclude the current page/drafts and prefer matching categories within a bounded query", async () => {
+  const result = await request(handler(database({
+    "articles/article": { ...article, category: "تصميم" },
+    "articles/other": { ...article, title: "مقال ذو صلة", category: "تصميم" },
+    "articles/draft": { ...article, title: "SECRET_DRAFT", status: "draft" }
+  })), "/article.html?id=article");
+  const related = result.body.match(/id="relatedArticlesGrid">([\s\S]*?)<\/section>/)[1];
+  assert.match(related, /href="\/article.html\?id=other"/);
+  assert.doesNotMatch(related, /id=article"|SECRET_DRAFT/);
+  const failed = await request(handler(database({}, "query:articles")), "/article.html?id=article");
+  assert.equal(failed.code, 200);
+  assert.match(failed.body, /<h1 id="articleTitle">معرض أعمال للمبتدئين/);
+});
+
+test("the browser and server use identical link parsing, including malformed and long input", () => {
+  const source = fs.readFileSync(path.join(root, "js/article-format.js"), "utf8");
+  const browser = { window: {}, URL };
+  vm.runInNewContext(source, browser);
+  const server = require("../public-pages/article-format.cjs");
+  for (const input of ["نص عادي", "[رابط](https://example.com/a?x=1&y=2)", "(https://example.com/a_(b)).", "[خطر](javascript:alert(1))", "https://example.com/" + ")".repeat(30000), "[".repeat(30000)]) {
+    assert.equal(JSON.stringify(browser.window.PikLanceArticleFormat.linkParts(input)), JSON.stringify(server.linkParts(input)));
+  }
 });

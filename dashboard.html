@@ -296,7 +296,14 @@
           <label>أو ارفع صورة غلاف<input id="articleCoverFile" type="file" accept="image/jpeg,image/png,image/webp"></label>
           <div class="article-cover-preview" id="articleCoverPreview"><span>معاينة صورة الغلاف</span></div>
           <label>الملخص<textarea id="articleExcerpt" rows="2" maxlength="300" required></textarea></label>
-          <label>المحتوى<textarea id="articleBody" rows="10" maxlength="30000" required placeholder="اكتب المقال هنا. استخدم سطراً مستقلاً يبدأ بـ ## لعنوان رئيسي و### لعنوان فرعي."></textarea></label>
+          <details class="article-seo-options">
+            <summary>إعدادات الظهور في البحث (اختيارية)</summary>
+            <p>اتركها فارغة لاستخدام عنوان المقال وملخصه تلقائياً. الروابط الحالية لا تتغير.</p>
+            <label>عنوان SEO<input id="articleSeoTitle" type="text" maxlength="160" placeholder="يُستخدم عنوان المقال إذا تُرك فارغاً"></label>
+            <label>وصف SEO<textarea id="articleSeoDescription" rows="2" maxlength="300" placeholder="يُستخدم ملخص المقال إذا تُرك فارغاً"></textarea></label>
+            <label>وصف صورة الغلاف<input id="articleCoverAlt" type="text" maxlength="200" placeholder="صف باختصار ما يظهر في الصورة"></label>
+          </details>
+          <label>المحتوى<textarea id="articleBody" rows="10" maxlength="30000" required placeholder="استخدم ## لعنوان رئيسي و### لعنوان فرعي. للرابط: [عنوان واضح](https://example.com) أو ألصق الرابط مباشرة."></textarea></label>
           <label class="content-check"><input id="articleFeatured" type="checkbox"> عرض كمقال مميز</label>
           <button class="primary-button" id="articleSubmitButton" type="submit">حفظ المقال</button>
         </form>

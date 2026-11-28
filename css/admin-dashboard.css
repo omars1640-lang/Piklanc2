@@ -215,6 +215,10 @@ button { cursor: pointer; }
 .content-editor label, .ticket-reply-label { display: grid; gap: 6px; color: var(--muted); font-size: 13.2px; font-weight: 700; }
 .content-editor input, .content-editor select, .content-editor textarea, .ticket-admin-dialog select, .ticket-admin-dialog textarea { width: 100%; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-alt); color: var(--ink); padding: 10px; font: 600 11px "Cairo"; }
 .content-form-row { display: grid; grid-template-columns: repeat(2,1fr); gap: 10px; }
+.article-seo-options { padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+.article-seo-options summary { color: var(--ink); font-size: 13px; font-weight: 700; cursor: pointer; }
+.article-seo-options p { color: var(--muted); font-size: 12px; line-height: 1.8; }
+.article-seo-options label { margin-top: 12px; }
 .content-check { display: flex !important; align-items: center; gap: 8px; align-self: end; min-height: 39px; }
 .content-check input { width: auto; }
 .content-list-panel { align-content: start; }

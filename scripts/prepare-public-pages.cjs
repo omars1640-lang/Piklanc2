@@ -4,6 +4,7 @@ const { PUBLIC_PAGES } = require("../functions/lib/public-page-config");
 const root = path.resolve(__dirname, "..");
 const destination = path.join(root, "functions/public-pages");
 mkdirSync(destination, { recursive: true });
+copyFileSync(path.join(root, "js/article-format.js"), path.join(destination, "article-format.cjs"));
 for (const route of PUBLIC_PAGES) {
   const file = route === "/" ? "index.html" : route.slice(1);
   copyFileSync(path.join(root, file), path.join(destination, file));
