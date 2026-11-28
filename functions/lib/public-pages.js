@@ -3,6 +3,7 @@ const path = require("node:path");
 const { onRequest } = require("firebase-functions/v2/https");
 const { db, REGION } = require("./helpers");
 const { ORIGIN, PAGE_DESCRIPTIONS, PUBLIC_PAGES } = require("./public-page-config");
+const { linkParts, relatedArticles } = require("../public-pages/article-format.cjs");
 
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -85,20 +86,54 @@ function articleBody(body) {
     if (!line) { flush(); continue; }
     if (line.startsWith("- ")) {
       if (!list) { result.push("<ul>"); list = true; }
-      result.push(`<li>${escapeHtml(line.slice(2))}</li>`);
+      result.push(`<li>${inlineLinks(line.slice(2))}</li>`);
     } else {
       flush();
       const level = line.startsWith("### ") ? 3 : line.startsWith("## ") ? 2 : 0;
-      result.push(level ? `<h${level}>${escapeHtml(line.slice(level + 1))}</h${level}>` : `<p>${escapeHtml(line)}</p>`);
+      result.push(level ? `<h${level}>${inlineLinks(line.slice(level + 1))}</h${level}>` : `<p>${inlineLinks(line)}</p>`);
     }
   }
   flush();
   return result.join("\n");
 }
 
+function inlineLinks(value) {
+  return linkParts(value).map(part => part.href
+    ? `<a href="${escapeHtml(part.href)}" rel="noopener">${escapeHtml(part.text)}</a>`
+    : escapeHtml(part.text)).join("");
+}
+
+function coverImage(article, priority = false) {
+  const url = publicImage(article.coverUrl);
+  return url ? `<img src="${escapeHtml(url)}" alt="${escapeHtml(text(article.coverAlt, 200) || text(article.title, 300))}" width="1600" height="900" loading="${priority ? "eager" : "lazy"}" decoding="async"${priority ? ' fetchpriority="high"' : ""}>` : "";
+}
+
+function blogCard(article) {
+  const href = `/article.html?id=${encodeURIComponent(article.id)}`;
+  const date = isoDate(article.publishedAt || article.createdAt);
+  return `<article class="article-card"><a href="${href}"><div class="article-cover">${coverImage(article)}</div><div class="article-card-copy"><span class="article-category">${escapeHtml(text(article.category, 100) || "عام")}</span><h3>${escapeHtml(text(article.title, 300))}</h3><p>${escapeHtml(text(article.excerpt, 2000))}</p><small>${date ? new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) : "حديثاً"}</small><div class="article-stats"><span>◷ ${Number(article.readingMinutes) || 2} دقائق</span><span>♡ ${Number(article.likesCount || 0).toLocaleString("en-US")}</span><span>◌ ${Number(article.commentsCount || 0).toLocaleString("en-US")}</span><span>شاهد ${Number(article.views || 0).toLocaleString("en-US")}</span></div></div></a></article>`;
+}
+
+function renderBlog(html, articles, featured, count, canonical) {
+  html = element(html, "articlesGrid", articles.length ? articles.map(blogCard).join("") : '<div class="blog-state">لا توجد مقالات منشورة حالياً.</div>');
+  html = openingTag(html, "articlesGrid", tag => tag.replace(/>$/, ' data-server-rendered="true">'));
+  html = element(html, "articlesResultCount", `${Number(count).toLocaleString("en-US")} مقال`);
+  if (featured) {
+    html = element(html, "featuredArticle", `<div class="featured-cover">${coverImage(featured, true)}</div><div class="featured-copy"><span class="article-category">مقال مميز · ${escapeHtml(text(featured.category, 100) || "عام")}</span><h2>${escapeHtml(text(featured.title, 300))}</h2><p>${escapeHtml(text(featured.excerpt, 2000))}</p><a class="article-open" href="/article.html?id=${encodeURIComponent(featured.id)}">قراءة المقال ←</a></div>`);
+    html = openingTag(html, "featuredArticle", tag => tag.replace(/\s+hidden\b/, ""));
+  }
+  return metadata(html, { title: "مقالات ونصائح العمل الحر | PikLance", description: PAGE_DESCRIPTIONS["/blog.html"], canonical, image: `${ORIGIN}/assets/brand/logo-light.svg` });
+}
+
+function renderRelated(html, candidates, current) {
+  const related = relatedArticles(candidates, current);
+  html = element(html, "relatedArticlesGrid", related.map(article => `<a class="article-related-card" href="/article.html?id=${encodeURIComponent(article.id)}"><div class="article-related-cover">${coverImage(article)}</div><h3>${escapeHtml(text(article.title, 300))}</h3></a>`).join(""));
+  return openingTag(html, "relatedArticles", tag => (related.length ? tag.replace(/\s+hidden\b/, "") : tag).replace(/>$/, ' data-server-rendered="true">'));
+}
+
 function renderArticle(html, article, canonical) {
   const title = text(article.title, 300);
-  const description = excerpt(article.excerpt || article.body);
+  const description = text(article.seoDescription, 300).trim() || excerpt(article.excerpt || article.body);
   const image = publicImage(article.coverUrl);
   html = element(html, "articleTitle", escapeHtml(title));
   html = element(html, "articleCategory", escapeHtml(text(article.category, 100) || "عام"));
@@ -112,8 +147,8 @@ function renderArticle(html, article, canonical) {
   html = openingTag(html, "articleState", tag => tag.replace(/>$/, " hidden>"));
   html = openingTag(html, "articlePage", tag => tag.replace(/\s+hidden\b/, ""));
   if (image) {
-    const cssUrl = image.replace(/['"()\\]/g, char => `%${char.charCodeAt(0).toString(16)}`);
-    html = openingTag(html, "articleCover", tag => tag.replace(/\s+hidden\b/, "").replace(/>$/, ` style="background-image:url('${escapeHtml(cssUrl)}')">`));
+    html = openingTag(html, "articleCover", tag => tag.replace(/\s+hidden\b/, ""));
+    html = openingTag(html, "articleCoverImage", () => coverImage(article, true).replace("<img ", '<img id="articleCoverImage" '));
   }
   for (const id of ["likesCount", "likesCountMobile"]) html = element(html, id, Number(article.likesCount || 0).toLocaleString("en-US"));
   html = element(html, "commentsCount", Number(article.commentsCount || 0).toLocaleString("en-US"));
@@ -124,7 +159,7 @@ function renderArticle(html, article, canonical) {
     author: { "@type": /^(?:فريق\s+)?PikLance$/i.test(text(article.authorName, 200) || "PikLance") ? "Organization" : "Person", name: text(article.authorName, 200) || "فريق PikLance" },
     publisher: { "@type": "Organization", name: "PikLance", url: ORIGIN }
   };
-  return metadata(html, { title: `${title} | PikLance`, description, canonical, image, type: "article", structured });
+  return metadata(html, { title: text(article.seoTitle, 160).trim() || `${title} | PikLance`, description, canonical, image, type: "article", structured });
 }
 
 function revisionsLabel(value) {
@@ -204,16 +239,23 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
     let html;
     const send = (code, body) => response.status(code).send(request.method === "HEAD" ? "" : body);
     const deadline = Date.now() + timeoutMs;
-    async function readDocument(key) {
+    async function read(get) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) throw new Error("Public page read deadline exceeded");
       let timer;
       try {
         return await Promise.race([
-          database.doc(key).get(),
+          get(),
           new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Public page read deadline exceeded")), remaining); })
         ]);
       } finally { clearTimeout(timer); }
+    }
+    const readDocument = key => read(() => database.doc(key).get());
+    const publishedArticles = () => database.collection("articles").where("status", "==", "published");
+    const articleFields = ["title", "excerpt", "category", "tags", "coverUrl", "coverAlt", "status", "publishedAt", "createdAt", "readingMinutes", "likesCount", "commentsCount", "views"];
+    async function recentArticles(max = 12) {
+      const snapshot = await read(() => publishedArticles().orderBy("publishedAt", "desc").limit(max).select(...articleFields).get());
+      return snapshot.docs.map(item => ({ id: item.id, ...item.data() })).filter(item => item.status === "published");
     }
     try {
       html = template(route);
@@ -225,6 +267,15 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
         // Don't serialize public content while closed. The unchanged auth guard can still admit admins/early access.
         response.set("X-Robots-Tag", "noindex, follow").set("Retry-After", "300");
         return send(503, metadata(html, { title: "PikLance", description: "المنصة غير متاحة للعموم حالياً.", canonical, noindex: true }));
+      }
+      if (route === "/blog.html") {
+        const [articles, featured, count] = await Promise.all([
+          recentArticles(9),
+          read(() => publishedArticles().where("featured", "==", true).limit(1).select(...articleFields).get()),
+          read(() => publishedArticles().count().get())
+        ]);
+        const featuredArticle = featured.docs[0];
+        return send(200, renderBlog(html, articles, featuredArticle ? { id: featuredArticle.id, ...featuredArticle.data() } : articles[0], count.data().count, canonical));
       }
       if (!dynamic) {
         const title = html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "PikLance";
@@ -241,7 +292,14 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
       const data = snapshot.data();
       if (isArticle) {
         const body = await readDocument(`articleBodies/${id}`);
-        return send(200, renderArticle(html, { ...data, body: body.exists ? body.data().body : data.body }, canonical));
+        html = renderArticle(html, { ...data, body: body.exists ? body.data().body : data.body }, canonical);
+        try {
+          html = renderRelated(html, await recentArticles(), { id, ...data });
+        } catch (error) {
+          // Optional recommendations must not take a readable article offline.
+          console.warn("Related articles unavailable", error.message);
+        }
+        return send(200, html);
       }
       const ownerUid = text(data.ownerUid, 128);
       const profile = /^[A-Za-z0-9_-]{1,128}$/.test(ownerUid) ? await readDocument(`publicProfiles/${ownerUid}`) : null;
@@ -257,4 +315,4 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
 }
 
 exports.publicPage = onRequest({ region: REGION, invoker: "public", timeoutSeconds: 30, memory: "256MiB", maxInstances: 3 }, createPublicPageHandler(db));
-exports._test = { createPublicPageHandler, escapeHtml, publicImage, articleBody, metadata, renderArticle, renderService, markAccess };
+exports._test = { createPublicPageHandler, escapeHtml, publicImage, articleBody, metadata, renderArticle, renderService, renderBlog, renderRelated, markAccess };

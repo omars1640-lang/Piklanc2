@@ -30,7 +30,18 @@ their existing routes and implementations. Unknown paths still use the existing 
   retaining IDs and query parameters. Authentication/private routes are deliberately
   not redirected. Canonicals omit tracking parameters but retain the content ID.
 - Descriptions, Open Graph and article structured data are escaped. Supported article
-  body formatting remains the same headings/paragraphs/bullets as the client renderer.
+  body formatting retains headings/paragraphs/bullets and supports safe HTTP(S) links,
+  both plain URLs and `[label](url)`. The same parser is bundled for server/browser.
+- The blog index sends the latest nine published cards and featured article in the
+  initial HTML. Existing client cursor pagination, categories and search are retained.
+  Failed client hydration leaves the initial cards readable. Older pages are still
+  available through client pagination and all published URLs remain in the sitemap.
+- Article covers are actual images with `alt`, reserved dimensions and the existing
+  image-loading behavior. Optional `seoTitle`, `seoDescription` and `coverAlt` fields
+  fall back to the existing title/excerpt. Old clients do not clear saved SEO fields.
+- Up to three related links are selected from the latest twelve published metadata
+  records, prioritizing category/tag matches. No bodies/private records are queried;
+  an optional recommendation failure does not take the article offline.
 
 ## Checks
 
@@ -52,7 +63,8 @@ Hosting, without deleting data or migrating any schema.
 After deployment, verify root, article, service, invalid IDs, www redirect and sign-in,
 and run a Google live inspection including its rendered screenshot and HTML. Local
 tests cannot establish Google's production rendering or guarantee indexing/ranking.
-The public routes now use Cloud Functions for HTML; monitor latency/read costs and
-errors. They do not query growing collections or financial/admin content on a page load.
+The public routes use Cloud Functions for HTML; monitor latency/read costs and
+errors. Blog/article metadata queries are bounded (9 + 1 and 12 records respectively),
+with an aggregate blog count; financial/admin collections are never queried here.
 
-No production deployment or indexing request is part of the implementation task.
+No database migration, URL change, permission change or indexing request is required.

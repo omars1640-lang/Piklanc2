@@ -23,6 +23,17 @@ button, textarea { font-family: inherit; }
 .article-excerpt { margin: 0; color: var(--article-muted); font-size: 18px; line-height: 2; }
 .article-meta { margin-top: 20px; display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; color: var(--article-muted); font-size: 12px; }
 .article-cover { height: clamp(280px, 52vw, 520px); margin: 0 0 42px; border-radius: 18px; background: linear-gradient(135deg,#342247,#8254c7) center/cover no-repeat; }
+.article-cover { overflow: hidden; }
+.article-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.article-cover[hidden], .article-cover img[hidden], .article-related[hidden], .article-related-card img[hidden] { display: none; }
+.article-body a { color: var(--article-primary); text-underline-offset: 4px; overflow-wrap: anywhere; }
+.article-related { margin-top: 45px; padding-top: 25px; border-top: 1px solid var(--article-border); }
+.article-related-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 14px; }
+.article-related-card { min-width: 0; overflow: hidden; border: 1px solid var(--article-border); border-radius: 14px; color: var(--article-text); text-decoration: none; }
+.article-related-card img { width: 100%; height: 145px; object-fit: cover; display: block; }
+.article-related-card h3 { margin: 14px; font-size: 16px; line-height: 1.8; overflow-wrap: anywhere; }
+.article-related-card:focus-visible { outline: 3px solid var(--article-primary); outline-offset: 3px; }
+@media (max-width: 720px) { .article-related-grid { grid-template-columns: 1fr; } .article-related-card img { height: 190px; } }
 .article-layout { display: grid; grid-template-columns: 68px minmax(0, 720px); justify-content: center; gap: 28px; }
 .article-share-rail { position: sticky; top: 95px; height: fit-content; display: grid; gap: 9px; }
 .article-share-rail button { min-height: 64px; padding: 8px 4px; display: grid; place-items: center; border: 1px solid var(--article-border); border-radius: 12px; color: var(--article-muted); background: var(--article-panel); cursor: pointer; }

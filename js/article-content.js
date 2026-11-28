@@ -1,10 +1,14 @@
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js";
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, onSnapshot,
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, onSnapshot,
   limit, orderBy, query, serverTimestamp, setDoc, where
 } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-functions.js";
 import { auth, db, functions } from "./firebase.js";
+import "./article-format.js";
+import { articleCover } from "./article-media.js";
+import { safeImageUrl } from "./safe-image-url.js";
+const { linkParts, relatedArticles } = window.PikLanceArticleFormat;
 
 const articleId = new URLSearchParams(location.search).get("id");
 const state = { article: null, user: null, profile: null, liked: false, likeIds: [], comments: [], pendingConfirmAction: null };
@@ -70,6 +74,16 @@ function renderBody(text) {
     if (list) fragment.appendChild(list);
     list = null;
   };
+  const inline = (element, value) => {
+    element.replaceChildren(...linkParts(value).map(part => {
+      if (!part.href) return document.createTextNode(part.text);
+      const link = document.createElement("a");
+      link.href = part.href;
+      link.textContent = part.text;
+      link.rel = "noopener";
+      return link;
+    }));
+  };
   String(text || "").split(/\r?\n/).forEach(raw => {
     const line = raw.trim();
     if (!line) {
@@ -79,22 +93,22 @@ function renderBody(text) {
     if (line.startsWith("### ")) {
       flushList();
       const heading = document.createElement("h3");
-      heading.textContent = line.slice(4);
+      inline(heading, line.slice(4));
       fragment.appendChild(heading);
     } else if (line.startsWith("## ")) {
       flushList();
       const heading = document.createElement("h2");
-      heading.textContent = line.slice(3);
+      inline(heading, line.slice(3));
       fragment.appendChild(heading);
     } else if (line.startsWith("- ")) {
       if (!list) list = document.createElement("ul");
       const item = document.createElement("li");
-      item.textContent = line.slice(2);
+      inline(item, line.slice(2));
       list.appendChild(item);
     } else {
       flushList();
       const paragraph = document.createElement("p");
-      paragraph.textContent = line;
+      inline(paragraph, line);
       fragment.appendChild(paragraph);
     }
   });
@@ -103,8 +117,8 @@ function renderBody(text) {
 }
 
 function renderArticle(article) {
-  document.title = `${article.title} | PikLance`;
-  document.querySelector('meta[name="description"]').content = article.excerpt || "";
+  document.title = article.seoTitle || `${article.title} | PikLance`;
+  document.querySelector('meta[name="description"]').content = article.seoDescription || article.excerpt || "";
   $("articleCategory").textContent = article.category || "عام";
   $("articleTitle").textContent = article.title;
   $("articleExcerpt").textContent = article.excerpt || "";
@@ -118,10 +132,12 @@ function renderArticle(article) {
   views.id = "articleViews";
   views.textContent = `${Number(article.views || 0).toLocaleString("en-US")} مشاهدة`;
   $("articleMeta").replaceChildren(author, date, reading, views);
-  if (article.coverUrl) {
-    $("articleCover").style.backgroundImage = `url("${String(article.coverUrl).replace(/"/g, "%22")}")`;
-    $("articleCover").hidden = false;
-  }
+  const coverUrl = safeImageUrl(article.coverUrl);
+  const image = $("articleCoverImage");
+  image.alt = article.coverAlt || article.title || "";
+  image.addEventListener("error", () => { image.hidden = true; }, { once: true });
+  if (coverUrl && image.getAttribute("src") !== coverUrl) image.src = coverUrl;
+  $("articleCover").hidden = !coverUrl;
   renderBody(article.body);
   $("articleTags").replaceChildren(...(article.tags || []).map(tag => {
     const element = document.createElement("span");
@@ -130,6 +146,24 @@ function renderArticle(article) {
   }));
   $("articleState").hidden = true;
   $("articlePage").hidden = false;
+}
+
+async function loadRelatedArticles(article) {
+  if ($("relatedArticles").dataset.serverRendered === "true") return;
+  try {
+    const snapshot = await getDocs(query(collection(db, "articles"), where("status", "==", "published"), orderBy("publishedAt", "desc"), limit(12)));
+    const related = relatedArticles(snapshot.docs.map(item => ({ id: item.id, ...item.data() })), article);
+    $("relatedArticlesGrid").replaceChildren(...related.map(item => {
+      const link = document.createElement("a");
+      link.className = "article-related-card";
+      link.href = `article.html?id=${encodeURIComponent(item.id)}`;
+      const title = document.createElement("h3");
+      title.textContent = item.title;
+      link.append(articleCover(item, "article-related-cover"), title);
+      return link;
+    }));
+    $("relatedArticles").hidden = !related.length;
+  } catch (error) { console.warn("Unable to load related articles", error); }
 }
 
 function showArticleUnavailable(message) {
@@ -294,6 +328,7 @@ if (!articleId) {
       });
       state.article = { id: snapshot.id, ...snapshot.data(), body: bodySnapshot?.exists() ? bodySnapshot.data().body : (snapshot.data().body || "") };
       renderArticle(state.article);
+      loadRelatedArticles(state.article);
       const count = Number(state.article.likesCount || 0).toLocaleString("en-US");
       $("likesCount").textContent = count;
       $("likesCountMobile").textContent = count;
