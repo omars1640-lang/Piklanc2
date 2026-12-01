@@ -2,7 +2,7 @@ const { onCall } = require("firebase-functions/v2/https");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { FieldPath } = require("firebase-admin/firestore");
 const {
-  FieldValue, HttpsError, REGION, Timestamp, cleanText, db, requireAdmin, requireAuth, requireProfile, storageBucket
+  FieldValue, HttpsError, REGION, Timestamp, cleanText, db, requireAdmin, requireAuth, requireProfile, storageBucket, transactionAccount
 } = require("./helpers");
 
 const ARTICLE_STATUSES = new Set(["draft", "published"]);
@@ -54,6 +54,7 @@ exports.registerArticleView = onCall({ region: REGION, enforceAppCheck: process.
   const articleRef = db.doc(`articles/${articleId}`);
   const viewRef = db.doc(`articleViews/${articleId}_${uid}`);
   const counted = await db.runTransaction(async transaction => {
+    await transactionAccount(transaction, uid, { active: true });
     const [article, previous] = await Promise.all([transaction.get(articleRef), transaction.get(viewRef)]);
     if (!article.exists || article.data().status !== "published") throw new HttpsError("not-found", "المقال غير موجود.");
     if (previous.exists) return false;

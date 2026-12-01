@@ -1,5 +1,6 @@
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-functions.js";
 import { functions } from "./firebase.js";
+import { financialIntent, completeFinancialIntent } from "./financial-intent.js";
 
 export const ESCROW_REVIEW_DAYS = 15;
 export const DEFAULT_PLATFORM_FEE_PERCENT = 20;
@@ -50,7 +51,11 @@ export async function createEscrowOrder(db, { user, buyerName, service, packageI
   if (!user) throw new Error("auth-required");
   if (!sellerUid) throw new Error("seller-required");
   const call = httpsCallable(functions, "createWalletOrder");
-  const result = await call({ serviceId: String(service.id || "") });
+  const serviceId = String(service.id || "");
+  const key = `order:${user.uid}:${serviceId}`;
+  const operationId = financialIntent(key, { serviceId });
+  const result = await call({ serviceId, operationId });
+  completeFinancialIntent(key);
   return result.data.orderId;
 }
 

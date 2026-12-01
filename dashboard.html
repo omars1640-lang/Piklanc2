@@ -421,6 +421,20 @@
     </form>
   </div>
 
+  <div class="modal-overlay" id="disputeResolutionModal" aria-hidden="true">
+    <form class="modal-dialog decision-dialog" id="disputeResolutionForm">
+      <header><h2>حسم النزاع المالي</h2><button type="button" data-close-dispute-resolution aria-label="إغلاق">×</button></header>
+      <div class="modal-body">
+        <p id="disputeResolutionSummary"></p>
+        <label>القرار<select id="disputeResolutionDecision" required><option value="">اختر القرار</option><option value="refund">إرجاع كامل المبلغ للعميل</option><option value="release">تحرير مستحقات المستقل مع العمولة المحفوظة للطلب</option></select></label>
+        <label>سبب القرار<textarea id="disputeResolutionReason" rows="4" minlength="3" maxlength="1000" required></textarea></label>
+        <p>القرار نهائي ويؤثر على رصيد هذا الطلب وحده. تحقق من تفاصيل النزاع أولاً.</p>
+        <p id="disputeResolutionMessage" role="status"></p>
+      </div>
+      <footer><button type="button" class="secondary-button" data-close-dispute-resolution>إلغاء</button><button type="submit" class="primary-button" id="disputeResolutionSubmit">تأكيد التسوية المالية</button></footer>
+    </form>
+  </div>
+
   <div class="modal-overlay" id="ticketAdminModal" aria-hidden="true">
     <form class="modal-dialog ticket-admin-dialog" id="ticketAdminForm">
       <header><div><p>معالجة التذكرة</p><h2 id="ticketAdminTitle">تفاصيل التذكرة</h2></div><button type="button" data-close-ticket-admin>×</button></header>
@@ -469,6 +483,8 @@
         <p class="payment-review-details" id="paymentReviewDetails"></p>
         <img class="payment-review-image" id="paymentReviewImage" alt="مستند العملية" hidden>
         <label class="payment-review-reason">ملاحظة الإدارة أو سبب الرفض<textarea id="paymentReviewReason" rows="4" maxlength="500" placeholder="يصبح السبب إلزامياً عند الرفض"></textarea></label>
+        <label id="paymentTransferReferenceWrap" hidden>رقم حوالة السحب الفعلية<input id="paymentTransferReference" maxlength="100" autocomplete="off"></label>
+        <label id="paymentNotTransferredWrap" hidden><input id="paymentNotTransferred" type="checkbox">أؤكد أن التحويل لم يُرسل قبل رفض الطلب وإعادة الرصيد.</label>
         <span class="payment-review-message" id="paymentReviewMessage"></span>
       </div>
       <footer><button class="secondary-button" type="button" data-close-payment-review>إغلاق</button><button class="danger-button" id="paymentRejectButton" type="button">رفض</button><button class="primary-button" id="paymentApproveButton" type="button">موافقة</button></footer>

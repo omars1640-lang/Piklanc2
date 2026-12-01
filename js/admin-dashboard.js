@@ -1051,7 +1051,7 @@ function renderUsers() {
     actions.className = "table-actions";
     actions.appendChild(button("تفاصيل", "table-button", () => openUserModal(user.id)));
     if (hasPermission("users.manage") && user.status === "active" && user.id !== state.admin.id) actions.appendChild(button("إيقاف", "table-button reject", () => openDecision(user.id, "suspend_user")));
-    if (hasPermission("users.manage") && ["suspended", "rejected"].includes(user.status)) actions.appendChild(button("تفعيل", "table-button approve", () => openDecision(user.id, "activate_user")));
+    if (hasPermission("users.manage") && user.status === "suspended") actions.appendChild(button("تفعيل", "table-button approve", () => openDecision(user.id, "activate_user")));
     if (hasPermission("users.manage") && user.role !== "admin" && user.id !== state.admin.id) actions.appendChild(button("حذف", "table-button reject", () => openDecision(user.id, "delete_user")));
     const values = [
       userCell(user),
@@ -1494,7 +1494,7 @@ function openUserModal(userId) {
     );
   } else if (hasPermission("users.manage") && user.status === "active" && user.id !== state.admin.id) {
     elements.modalActions.appendChild(button("إيقاف الحساب", "danger-button", () => { closeUserModal(); openDecision(user.id, "suspend_user"); }));
-  } else if (hasPermission("users.manage") && ["suspended", "rejected"].includes(user.status)) {
+  } else if (hasPermission("users.manage") && user.status === "suspended") {
     elements.modalActions.appendChild(button("إعادة التفعيل", "primary-button", () => { closeUserModal(); openDecision(user.id, "activate_user"); }));
   }
   if (hasPermission("users.manage") && user.role !== "admin" && user.id !== state.admin.id) {

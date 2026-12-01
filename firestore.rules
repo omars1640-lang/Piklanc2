@@ -2,11 +2,17 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && !exists(/databases/$(database)/documents/accountDeletionJobs/$(request.auth.uid));
     }
 
     function verified() {
       return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function accountPresent(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && !exists(/databases/$(database)/documents/accountDeletionJobs/$(userId));
     }
 
     function activeUser() {
@@ -269,6 +275,7 @@ service cloud.firestore {
 
       function validAdminRankUpdate() {
         return hasAdminPermission("ranks.manage")
+          && accountPresent(userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
             "rank", "manualRank", "updatedAt"
           ]);
@@ -394,9 +401,9 @@ service cloud.firestore {
             || (request.resource.data.careerItems is list && request.resource.data.careerItems.size() <= 8)
           )
         );
-      allow update: if (hasAdminPermission("ranks.manage")
+      allow update: if (hasAdminPermission("ranks.manage") && accountPresent(userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["rank"]))
-        || (hasAdminPermission("promotions.manage")
+        || (hasAdminPermission("promotions.manage") && accountPresent(userId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["badges", "badgeSummary"]))
         || (
           activeUser()
@@ -698,8 +705,8 @@ service cloud.firestore {
 
     match /userBadges/{badgeDocId} {
       allow read: if hasAdminPermission("promotions.manage") || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create: if hasAdminPermission("promotions.manage");
-      allow update, delete: if hasAdminPermission("promotions.manage");
+      allow create, update: if hasAdminPermission("promotions.manage") && accountPresent(request.resource.data.uid);
+      allow delete: if hasAdminPermission("promotions.manage");
     }
 
     match /referrals/{referralId} {
@@ -710,7 +717,7 @@ service cloud.firestore {
 
     match /userBenefits/{benefitId} {
       allow read: if hasAdminPermission("promotions.manage") || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create, update: if hasAdminPermission("promotions.manage");
+      allow create, update: if hasAdminPermission("promotions.manage") && accountPresent(request.resource.data.uid);
       allow delete: if hasAdminPermission("promotions.manage");
     }
 
@@ -768,7 +775,7 @@ service cloud.firestore {
           hasAdminPermission("verifications.manage")
           || hasAdminPermission("services.moderate")
           || hasAdminPermission("support.reply")
-        ) && validAdminNotification(request.resource.data);
+        ) && accountPresent(userId) && validAdminNotification(request.resource.data);
       allow update: if activeUser()
         && request.auth.uid == userId
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(["read"])
@@ -1000,7 +1007,7 @@ service cloud.firestore {
 
     match /accountBenefits/{userId} {
       allow read: if hasAdminPermission("promotions.manage") || (activeUser() && request.auth.uid == userId);
-      allow create, update: if hasAdminPermission("promotions.manage");
+      allow create, update: if hasAdminPermission("promotions.manage") && accountPresent(userId);
       allow delete: if hasAdminPermission("promotions.manage");
     }
 

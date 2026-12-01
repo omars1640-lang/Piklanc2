@@ -1,6 +1,6 @@
 const { onCall } = require("firebase-functions/v2/https");
 const crypto = require("crypto");
-const { FieldValue, HttpsError, REGION, cleanText, db, requireSuperAdmin } = require("./helpers");
+const { FieldValue, HttpsError, REGION, cleanText, db, requireSuperAdmin, transactionAccount } = require("./helpers");
 
 const PERMISSIONS = new Set([
   "users.view", "users.manage", "verifications.view", "verifications.manage",
@@ -77,6 +77,8 @@ exports.assignAdminRole = onCall({ region: REGION, enforceAppCheck: process.env.
   }
   const previousRole = data.role === "admin" ? (data.teamPreviousRole || data.accountType || "buyer") : (data.role || data.accountType || "buyer");
   await db.runTransaction(async transaction => {
+    const currentMember = await transactionAccount(transaction, member.id);
+    if (currentMember.role === "admin" && currentMember.adminAccessLevel !== "staff") throw new HttpsError("failed-precondition", "الحساب يملك إدارة كاملة.");
     const currentRole = await transaction.get(roleSnapshot.ref);
     if (!currentRole.exists || currentRole.data().active === false) {
       throw new HttpsError("failed-precondition", "تم حذف الدور أو إيقافه قبل اكتمال العملية.");

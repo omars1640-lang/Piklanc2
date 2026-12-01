@@ -2,8 +2,9 @@ const { createHash, randomUUID } = require("node:crypto");
 const { getAuth } = require("firebase-admin/auth");
 const { FieldPath } = require("firebase-admin/firestore");
 const { onCall } = require("firebase-functions/v2/https");
+const { onSchedule } = require("firebase-functions/v2/scheduler");
 const {
-  FieldValue, HttpsError, REGION, cleanText, db, requireAdmin, storageBucket
+  FieldValue, HttpsError, REGION, Timestamp, cleanText, db, requireAdmin, storageBucket
 } = require("./helpers");
 
 const PAGE_SIZE = 200;
@@ -11,6 +12,12 @@ const MAX_AUTH_AGE_SECONDS = 10 * 60;
 const TERMINAL_ORDER_STATUSES = new Set(["completed", "cancelled", "released"]);
 const TERMINAL_DEPOSIT_STATUSES = new Set(["approved", "rejected"]);
 const TERMINAL_WITHDRAWAL_STATUSES = new Set(["paid", "rejected"]);
+
+async function settleCleanup(promises) {
+  const results = await Promise.allSettled(promises);
+  const failure = results.find(result => result.status === "rejected");
+  if (failure) throw failure.reason;
+}
 
 function sha256(value) {
   return createHash("sha256").update(String(value || "")).digest("hex");
@@ -59,7 +66,7 @@ async function deleteQuery(query) {
 async function recursiveDeleteQuery(query, beforeDelete = null) {
   return drainQuery(query, async documents => {
     if (beforeDelete) await beforeDelete(documents);
-    await Promise.all(documents.map(document => db.recursiveDelete(document.ref)));
+    await settleCleanup(documents.map(document => db.recursiveDelete(document.ref)));
   });
 }
 
@@ -99,14 +106,14 @@ function deletedOrderFields(document, uid, deletedUid, accountName) {
   return changes;
 }
 
-async function deletionPreflight(uid) {
+async function deletionPreflight(uid, transaction) {
+  const read = reference => transaction.get(reference);
   const [userSnapshot, walletSnapshot, buyerOrders, freelancerOrders, deposits, withdrawals] = await Promise.all([
-    db.doc(`users/${uid}`).get(),
-    db.doc(`wallets/${uid}`).get(),
-    db.collection("orders").where("buyerUid", "==", uid).get(),
-    db.collection("orders").where("freelancerUid", "==", uid).get(),
-    db.collection("depositRequests").where("userUid", "==", uid).get(),
-    db.collection("withdrawalRequests").where("userUid", "==", uid).get()
+    read(db.doc(`users/${uid}`)), read(db.doc(`wallets/${uid}`)),
+    read(db.collection("orders").where("buyerUid", "==", uid)),
+    read(db.collection("orders").where("freelancerUid", "==", uid)),
+    read(db.collection("depositRequests").where("userUid", "==", uid)),
+    read(db.collection("withdrawalRequests").where("userUid", "==", uid))
   ]);
   if (!userSnapshot.exists) throw new HttpsError("not-found", "الحساب غير موجود.");
   const user = userSnapshot.data();
@@ -152,7 +159,7 @@ async function deletePrivateAccountData(uid, email, deletedUid, accountName, dep
   const supportByUid = db.collection("supportTickets").where("requesterUid", "==", uid);
   const supportByEmail = email ? db.collection("supportTickets").where("requesterEmail", "==", email) : null;
 
-  await recursiveDeleteQuery(chatsQuery, documents => Promise.all(
+  await recursiveDeleteQuery(chatsQuery, documents => settleCleanup(
     documents.map(document => deleteStoragePrefix(`chat-attachments/${document.id}/`))
   ));
   await recursiveDeleteQuery(supportByUid);
@@ -175,11 +182,11 @@ async function deletePrivateAccountData(uid, email, deletedUid, accountName, dep
   if (email) {
     deletionQueries.push(["launchSubscribers", "email"], ["mailQueue", "to"], ["mailLogs", "to"]);
   }
-  await Promise.all(deletionQueries.map(([collection, field]) => deleteQuery(
+  await settleCleanup(deletionQueries.map(([collection, field]) => deleteQuery(
     db.collection(collection).where(field, "==", field === "email" || field === "to" ? email : uid)
   )));
 
-  await Promise.all([
+  await settleCleanup([
     deleteQuery(db.collectionGroup("likes").where("userUid", "==", uid)),
     deleteQuery(db.collectionGroup("comments").where("authorUid", "==", uid)),
     deleteQuery(db.collectionGroup("services").where("sellerUid", "==", uid)),
@@ -211,7 +218,7 @@ async function deletePrivateAccountData(uid, email, deletedUid, accountName, dep
   if (email) {
     const launchSubscriberId = sha256(email);
     const ratePrefix = `launch_email_${launchSubscriberId.slice(0, 32)}_`;
-    await Promise.all([
+    await settleCleanup([
       db.doc(`launchSubscribers/${launchSubscriberId}`).delete().catch(() => {}),
       deleteQuery(db.collection("securityRateLimits")
         .where(FieldPath.documentId(), ">=", ratePrefix)
@@ -220,41 +227,135 @@ async function deletePrivateAccountData(uid, email, deletedUid, accountName, dep
   }
 
   await anonymizeFinancialRecords(deletedUid, accountName, depositDocuments, withdrawalDocuments);
-  await Promise.all([
+  await settleCleanup([
     db.recursiveDelete(db.doc(`favorites/${uid}`)),
     db.recursiveDelete(db.doc(`notifications/${uid}`)),
     db.recursiveDelete(db.doc(`payoutMethods/${uid}`)),
-    db.doc(`accountBenefits/${uid}`).delete().catch(() => {}),
-    db.doc(`wallets/${uid}`).delete().catch(() => {})
+    db.doc(`accountBenefits/${uid}`).delete(),
+    db.doc(`wallets/${uid}`).delete()
   ]);
 }
 
-async function deleteAccount(uid, confirmationEmail) {
-  const { user, deposits, withdrawals } = await deletionPreflight(uid);
-  const storedEmail = cleanText(user.email, 160).trim().toLowerCase();
-  if (!storedEmail || confirmationEmail !== storedEmail) {
-    throw new HttpsError("invalid-argument", "اكتب البريد الإلكتروني المرتبط بالحساب للتأكيد.");
+async function assertDeletionIndexesReady(uid) {
+  try {
+    await Promise.all([
+      db.collectionGroup("likes").where("userUid", "==", uid).limit(1).get(),
+      db.collectionGroup("comments").where("authorUid", "==", uid).limit(1).get(),
+      db.collectionGroup("services").where("sellerUid", "==", uid).limit(1).get()
+    ]);
+  } catch (error) {
+    if (error.code === 9 || error.code === "failed-precondition") {
+      throw new HttpsError("failed-precondition", "الحذف غير متاح حتى تكتمل فهارس التنظيف. لم يبدأ حذف بيانات الحساب.");
+    }
+    throw error;
   }
-  const accountName = cleanText(user.name || user.fullName || "صاحب حساب محذوف", 120);
-  const deletedUid = `deleted-${randomUUID()}`;
-  await deletePrivateAccountData(uid, storedEmail, deletedUid, accountName, deposits, withdrawals);
-  await Promise.all([
-    deleteStoragePrefix(`identity/${uid}/`),
-    deleteStoragePrefix(`profile-images/${uid}/`),
-    deleteStoragePrefix(`service-images/${uid}/`),
-    deleteStoragePrefix(`freelancer-portfolio/${uid}/`),
-    deleteStoragePrefix(`portfolio-media/${uid}/`),
-    deleteStoragePrefix(`portfolio-images/${uid}/`),
-    deleteStoragePrefix(`payout-qr/${uid}/`)
-  ]);
-  await Promise.all([
-    db.recursiveDelete(db.doc(`publicProfiles/${uid}`)),
-    db.recursiveDelete(db.doc(`users/${uid}`))
-  ]);
-  await getAuth().deleteUser(uid).catch(error => {
-    if (error.code !== "auth/user-not-found") throw error;
+}
+
+const leaseExpiry = () => Timestamp.fromMillis(Date.now() + 10 * 60 * 1000);
+
+async function acquireDeletion(uid, confirmationEmail, actor, runId) {
+  const reference = db.doc(`accountDeletionJobs/${uid}`);
+  return db.runTransaction(async transaction => {
+    const snapshot = await transaction.get(reference);
+    if (snapshot.exists) {
+      const job = snapshot.data();
+      if (job.status === "completed") return job;
+      if (confirmationEmail && job.email !== confirmationEmail) throw new HttpsError("invalid-argument", "بريد التأكيد غير مطابق.");
+      if (job.leaseUntil?.toMillis() > Date.now()) throw new HttpsError("aborted", "حذف الحساب قيد التنفيذ بالفعل. لا تبدأ عملية ثانية.");
+      transaction.update(reference, { runId, leaseUntil: leaseExpiry(), updatedAt: FieldValue.serverTimestamp() });
+      return { ...job, runId };
+    }
+    if (!confirmationEmail) throw new HttpsError("not-found", "عملية الحذف غير موجودة.");
+    const { user } = await deletionPreflight(uid, transaction);
+    const email = cleanText(user.email, 160).toLowerCase();
+    if (!email || confirmationEmail !== email) throw new HttpsError("invalid-argument", "اكتب البريد الإلكتروني المرتبط بالحساب للتأكيد.");
+    const job = {
+      status: "running", stage: "private", email,
+      accountName: cleanText(user.name || user.fullName || "صاحب حساب محذوف", 120),
+      deletedUid: `deleted-${randomUUID()}`, actorUid: actor?.id || "", reason: actor?.reason || "",
+      runId, leaseUntil: leaseExpiry(), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
+    };
+    transaction.set(reference, job);
+    transaction.update(db.doc(`users/${uid}`), { status: "deleting", deletionRequestedAt: FieldValue.serverTimestamp() });
+    transaction.set(db.doc(`publicProfiles/${uid}`), { status: "deleting" }, { merge: true });
+    return job;
   });
-  return { accountName, deletedUid };
+}
+
+async function runDeletion(uid, job, runId) {
+  const reference = db.doc(`accountDeletionJobs/${uid}`);
+  async function checkpoint(stage) {
+    await db.runTransaction(async transaction => {
+      const current = await transaction.get(reference);
+      if (current.data()?.runId !== runId) throw new HttpsError("aborted", "تغيّرت جلسة الحذف؛ ستُستكمل تلقائياً.");
+      transaction.update(reference, { stage, leaseUntil: leaseExpiry(), updatedAt: FieldValue.serverTimestamp() });
+    });
+    job.stage = stage;
+  }
+  try {
+    if (job.stage === "private") {
+      const [deposits, withdrawals] = await Promise.all([
+        db.collection("depositRequests").where("userUid", "==", uid).get(),
+        db.collection("withdrawalRequests").where("userUid", "==", uid).get()
+      ]);
+      await deletePrivateAccountData(uid, job.email, job.deletedUid, job.accountName, deposits.docs, withdrawals.docs);
+      await checkpoint("storage");
+    }
+    if (job.stage === "storage") {
+      await settleCleanup([
+        deleteStoragePrefix(`identity/${uid}/`),
+        deleteStoragePrefix(`profile-images/${uid}/`),
+        deleteStoragePrefix(`service-images/${uid}/`),
+        deleteStoragePrefix(`freelancer-portfolio/${uid}/`),
+        deleteStoragePrefix(`portfolio-media/${uid}/`),
+        deleteStoragePrefix(`portfolio-images/${uid}/`),
+        deleteStoragePrefix(`payout-qr/${uid}/`)
+      ]);
+      await checkpoint("auth");
+    }
+    if (job.stage === "auth") {
+      await getAuth().deleteUser(uid).catch(error => { if (error.code !== "auth/user-not-found") throw error; });
+      await checkpoint("profiles");
+    }
+    if (job.stage === "profiles") {
+      await settleCleanup([
+        db.recursiveDelete(db.doc(`publicProfiles/${uid}`)),
+        db.recursiveDelete(db.doc(`users/${uid}`))
+      ]);
+      await db.runTransaction(async batch => {
+        const current = await batch.get(reference);
+        if (current.data()?.runId !== runId) throw new HttpsError("aborted", "تغيّرت جلسة الحذف.");
+        if (job.actorUid) batch.set(db.doc(`adminAuditLogs/delete_user_${job.deletedUid}`), {
+          action: "delete_user", actorUid: job.actorUid, targetUid: job.deletedUid, targetName: job.accountName,
+          reason: job.reason, accountDeletedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp()
+        });
+        // Keep only the minimal tombstone to deny unexpired tokens and make retries safe.
+        batch.set(reference, { status: "completed", stage: "completed", deletedUid: job.deletedUid, completedAt: FieldValue.serverTimestamp() });
+      });
+    }
+  } catch (error) {
+    await db.runTransaction(async transaction => {
+      const current = await transaction.get(reference);
+      if (current.data()?.runId === runId) transaction.update(reference, {
+        leaseUntil: Timestamp.now(), lastErrorCode: String(error.code || "internal"), updatedAt: FieldValue.serverTimestamp()
+      });
+    }).catch(() => {});
+    throw error;
+  }
+  return { accountName: job.accountName, deletedUid: job.deletedUid };
+}
+
+async function deleteAccount(uid, confirmationEmail, actor = null) {
+  // Query readiness is checked before acquiring a destructive job or changing account state.
+  await assertDeletionIndexesReady(uid);
+  const runId = randomUUID();
+  const job = await acquireDeletion(uid, confirmationEmail, actor, runId);
+  if (job.status === "completed") return { deletedUid: job.deletedUid };
+  try { return await runDeletion(uid, job, runId); }
+  catch (error) {
+    console.error("Account deletion queued for resumption", uid, error.code || "internal");
+    throw new HttpsError("unavailable", "بدأ حذف الحساب وتم قفله بأمان. تعثرت إحدى خطوات التنظيف وستُستكمل تلقائياً؛ يمكن للإدارة إعادة المحاولة أيضاً.");
+  }
 }
 
 exports.deleteOwnAccount = onCall({
@@ -290,20 +391,19 @@ exports.deleteUserAccountByAdmin = onCall({
   }
   if (userId === admin.id) throw new HttpsError("failed-precondition", "لا يمكنك حذف حسابك الإداري الحالي.");
 
-  const { accountName, deletedUid } = await deleteAccount(userId, confirmationEmail);
-  await db.collection("adminAuditLogs").add({
-    action: "delete_user",
-    actorUid: admin.id,
-    actorName: admin.name || admin.email || "الإدارة",
-    actorEmail: admin.email || "",
-    targetUid: deletedUid,
-    targetName: accountName,
-    reason,
-    accountDeletedAt: FieldValue.serverTimestamp(),
-    createdAt: FieldValue.serverTimestamp()
-  });
+  await deleteAccount(userId, confirmationEmail, { id: admin.id, reason });
   return { ok: true };
+});
+
+exports.resumeAccountDeletions = onSchedule({ region: REGION, schedule: "every 60 minutes", timeoutSeconds: 540, memory: "1GiB" }, async () => {
+  const pending = await db.collection("accountDeletionJobs").where("status", "==", "running")
+    .where("leaseUntil", "<=", Timestamp.now()).limit(10).get();
+  for (const item of pending.docs) {
+    try { await deleteAccount(item.id, ""); }
+    catch (error) { console.error("Unable to resume account deletion", item.id, error.code || "internal"); }
+  }
 });
 
 module.exports.assertRecentAuthentication = assertRecentAuthentication;
 module.exports.financialDeletionBlockers = financialDeletionBlockers;
+module.exports._test = { assertDeletionIndexesReady, acquireDeletion, runDeletion, deleteAccount };

@@ -1,6 +1,6 @@
 const { createHash } = require("node:crypto");
 const { onCall } = require("firebase-functions/v2/https");
-const { FieldValue, HttpsError, REGION, cleanText, db } = require("./helpers");
+const { FieldValue, HttpsError, REGION, cleanText, db, transactionAccount } = require("./helpers");
 
 function sha256(value) {
   return createHash("sha256").update(String(value)).digest("hex");
@@ -83,7 +83,7 @@ exports.createSupportTicket = onCall({ region: REGION, enforceAppCheck: process.
     enforceRateLimit("support_identity", uid || requesterEmail, uid ? 20 : 3)
   ]);
   const reference = db.collection("supportTickets").doc();
-  await reference.set({
+  const ticket = {
     requesterUid: uid,
     requesterName,
     requesterEmail,
@@ -97,6 +97,10 @@ exports.createSupportTicket = onCall({ region: REGION, enforceAppCheck: process.
     assignedAdminUid: "",
     createdAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp()
+  };
+  await db.runTransaction(async transaction => {
+    if (uid) await transactionAccount(transaction, uid, { active: true });
+    transaction.create(reference, ticket);
   });
   return { ok: true, ticketId: reference.id };
 });

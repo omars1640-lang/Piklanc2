@@ -1,5 +1,5 @@
 const { onCall } = require("firebase-functions/v2/https");
-const { FieldValue, HttpsError, REGION, cleanText, db, notification, requireAuth, requireProfile } = require("./helpers");
+const { FieldValue, HttpsError, REGION, cleanText, db, notification, requireAuth, requireProfile, transactionAccount } = require("./helpers");
 
 exports.createOrderReview = onCall({ region: REGION, enforceAppCheck: process.env.ENFORCE_APP_CHECK === "true" }, async request => {
   const uid = requireAuth(request);
@@ -13,6 +13,7 @@ exports.createOrderReview = onCall({ region: REGION, enforceAppCheck: process.en
   const orderRef = db.doc(`orders/${orderId}`);
   const reviewRef = db.doc(`reviews/${orderId}_${uid}`);
   const result = await db.runTransaction(async transaction => {
+    await transactionAccount(transaction, uid, { active: true });
     const [orderSnapshot, existing] = await Promise.all([transaction.get(orderRef), transaction.get(reviewRef)]);
     if (!orderSnapshot.exists || orderSnapshot.data().status !== "completed") throw new HttpsError("failed-precondition", "الطلب غير مكتمل أو غير موجود.");
     if (existing.exists) throw new HttpsError("already-exists", "تم تقييم هذا الطلب مسبقاً.");
@@ -21,6 +22,7 @@ exports.createOrderReview = onCall({ region: REGION, enforceAppCheck: process.en
     const reviewerType = uid === order.buyerUid ? "buyer" : "freelancer";
     const targetUid = reviewerType === "buyer" ? order.freelancerUid : order.buyerUid;
     const targetType = reviewerType === "buyer" ? "freelancer" : "buyer";
+    await transactionAccount(transaction, targetUid);
     const targetSnapshot = await transaction.get(db.doc(`users/${targetUid}`));
     if (!targetSnapshot.exists) throw new HttpsError("not-found", "الحساب المستهدف غير موجود.");
     const target = targetSnapshot.data();
