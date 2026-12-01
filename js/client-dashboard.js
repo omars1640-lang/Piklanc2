@@ -355,12 +355,6 @@ async function openOrderDispute(order, reason) {
     return;
   }
   await disputeEscrowOrder(db, order, state.user, reason);
-  await httpsCallable(functions, "createSupportTicket")({
-    subject: `نزاع على الطلب ${order.id}`,
-    category: "dispute",
-    message: reason.trim(),
-    orderId: order.id
-  });
   state.orders = state.orders.map(item => item.id === order.id ? { ...item, status: "disputed", escrow: { ...(item.escrow || {}), status: "disputed" } } : item);
   renderOrders();
   showToast("تم فتح نزاع وإيقاف مبلغ هذا الطلب فقط حتى قرار الدعم.");

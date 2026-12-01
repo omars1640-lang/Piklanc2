@@ -1,5 +1,6 @@
 {
   "indexes": [
+    { "collectionGroup": "accountDeletionJobs", "queryScope": "COLLECTION", "fields": [{ "fieldPath": "status", "order": "ASCENDING" }, { "fieldPath": "leaseUntil", "order": "ASCENDING" }] },
     {
       "collectionGroup": "chats",
       "queryScope": "COLLECTION",
@@ -290,6 +291,9 @@
     }
   ],
   "fieldOverrides": [
+    { "collectionGroup": "likes", "fieldPath": "userUid", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
+    { "collectionGroup": "comments", "fieldPath": "authorUid", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
+    { "collectionGroup": "services", "fieldPath": "sellerUid", "indexes": [{ "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }] },
     {
       "collectionGroup": "adminOperations",
       "fieldPath": "expireAt",

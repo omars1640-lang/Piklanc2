@@ -15,6 +15,7 @@ import { appendUnique, ensureLoadMoreButton, updateLoadMoreButton } from "./pagi
 const state = {
   admin: null, services: [], tickets: [], orders: [], articles: [], faqs: [], categories: [],
   selectedTicket: null, replies: [], verificationCount: 0, pendingServiceReview: null, pendingConfirmAction: null,
+  pendingDisputeOrder: null,
   articleCursor: null, articleHasMore: false, articleTotal: 0, articleLoading: false,
   articleSaving: false, articleOperationId: "", loadedSections: new Set(), counts: {}, financeMetrics: null,
   operationPages: {
@@ -601,11 +602,48 @@ function renderFinance() {
       orderLabels[order.status] || order.status || "-"
     ];
     values.forEach(value => { const cell = document.createElement("td"); cell.textContent = value; row.appendChild(cell); });
+    if (order.status === "disputed" && hasPermission("finance.manage")) {
+      row.lastElementChild.appendChild(actionButton("حسم النزاع", "table-button", () => {
+        state.pendingDisputeOrder = order;
+        $("disputeResolutionForm").reset();
+        $("disputeResolutionSummary").textContent = `الطلب ${order.reference || order.id} · ${money(order.total)} · ${order.serviceTitle || ""}`;
+        $("disputeResolutionMessage").textContent = "";
+        $("disputeResolutionModal").classList.add("open");
+        $("disputeResolutionModal").setAttribute("aria-hidden", "false");
+        $("disputeResolutionDecision").focus();
+      }));
+    }
     return row;
   });
   $("financeOrdersTable").replaceChildren(...rows);
   $("financeEmpty").hidden = rows.length > 0;
 }
+
+function closeDisputeResolution() {
+  if ($("disputeResolutionSubmit").disabled) return;
+  $("disputeResolutionModal").classList.remove("open");
+  $("disputeResolutionModal").setAttribute("aria-hidden", "true");
+  state.pendingDisputeOrder = null;
+}
+
+$("disputeResolutionForm")?.addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!state.pendingDisputeOrder || $("disputeResolutionSubmit").disabled) return;
+  $("disputeResolutionSubmit").disabled = true;
+  try {
+    await httpsCallable(functions, "resolveWalletDispute")({
+      orderId: state.pendingDisputeOrder.id, decision: $("disputeResolutionDecision").value,
+      reason: $("disputeResolutionReason").value.trim()
+    });
+    $("disputeResolutionSubmit").disabled = false;
+    closeDisputeResolution();
+    toast("تم حسم النزاع وتسوية رصيد الطلب وتسجيل القرار.");
+    await loadOperations();
+  } catch (error) {
+    $("disputeResolutionMessage").textContent = error.message || "تعذرت التسوية. لم يتم اعتماد قرار جديد.";
+  } finally { $("disputeResolutionSubmit").disabled = false; }
+});
+document.querySelectorAll("[data-close-dispute-resolution]").forEach(button => button.addEventListener("click", closeDisputeResolution));
 
 function ticketMessage(reply) {
   const item = document.createElement("article");

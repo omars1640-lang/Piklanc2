@@ -1,9 +1,10 @@
 const { onCall } = require("firebase-functions/v2/https");
-const { createHash } = require("node:crypto");
+const { createHash, randomUUID } = require("node:crypto");
 const {
   CURRENCY, CURRENCY_VERSION, FieldValue, HttpsError, REGION, assertStorageObject, cleanText, db,
   integerAmount, ledgerEntry, notification, platformReference, queueEmail,
-  requireAdmin, requireAuth, requireCurrencyReady, requireProfile, walletData
+  requireAdmin, requireAuth, requireCurrencyReady, requireProfile, walletData, storageBucket,
+  transactionAccount, financialRequestId
 } = require("./helpers");
 
 // New Syrian lira: all monetary values are stored without the two removed zeros.
@@ -35,6 +36,7 @@ exports.submitDepositRequest = onCall({ region: REGION, enforceAppCheck: process
   const providerReferenceId = createHash("sha256").update(`${providerId}:${transferReference.toLowerCase()}`).digest("hex");
   const providerReferenceRef = db.doc(`paymentProviderReferences/${providerReferenceId}`);
   await db.runTransaction(async transaction => {
+    await transactionAccount(transaction, uid, { active: true });
     const [existing, providerReferenceSnapshot] = await Promise.all([
       transaction.get(requestRef), transaction.get(providerReferenceRef)
     ]);
@@ -85,6 +87,7 @@ exports.reviewDepositRequest = onCall({ region: REGION, enforceAppCheck: process
     if (!requestSnapshot.exists) throw new HttpsError("not-found", "طلب الشحن غير موجود.");
     const deposit = requestSnapshot.data();
     if (deposit.status !== "pending") throw new HttpsError("failed-precondition", "تمت مراجعة الطلب سابقاً.");
+    await transactionAccount(transaction, deposit.userUid);
     const walletRef = db.doc(`wallets/${deposit.userUid}`);
     const walletSnapshot = await transaction.get(walletRef);
     const wallet = walletData(walletSnapshot.exists ? walletSnapshot.data() : {});
@@ -178,76 +181,102 @@ exports.requestWithdrawal = onCall({ region: REGION, enforceAppCheck: process.en
   if (!requestedQrPath.startsWith(qrBase) || !["jpg", "png", "webp"].includes(requestedQrPath.slice(qrBase.length))) {
     throw new HttpsError("invalid-argument", "مسار صورة QR غير صالح.");
   }
+  const requestRef = db.doc(`withdrawalRequests/${financialRequestId("wdr", uid, request.data?.operationId)}`);
+  function previousResult(snapshot) {
+    if (!snapshot.exists) return null;
+    const previous = snapshot.data();
+    if (previous.userUid !== uid || previous.amount !== amount || previous.providerId !== providerId
+        || previous.payout?.holderName !== holderName || previous.payout?.walletNumber !== walletNumber
+        || previous.payout?.evidence?.sourcePath !== requestedQrPath) {
+      throw new HttpsError("already-exists", "معرف العملية مرتبط بطلب سحب مختلف.");
+    }
+    return { requestId: requestRef.id, reference: previous.reference, status: previous.status };
+  }
+  const previous = previousResult(await requestRef.get());
+  if (previous) return previous;
   const qrSource = await assertStorageObject(requestedQrPath, uid, "payout-qr");
-  const requestRef = db.collection("withdrawalRequests").doc();
   const extension = qrSource.contentType === "image/png" ? "png" : qrSource.contentType === "image/webp" ? "webp" : "jpg";
-  const qrPath = `payout-evidence/${uid}/${requestRef.id}/qr.${extension}`;
-  const sourceFile = storageBucket().file(qrSource.path);
+  // Each attempt owns its evidence copy; a losing retry can delete only its own file.
+  const qrPath = `payout-evidence/${uid}/${requestRef.id}/${randomUUID()}.${extension}`;
+  const sourceFile = storageBucket().file(qrSource.path, { generation: qrSource.generation });
   const evidenceFile = storageBucket().file(qrPath);
-  await sourceFile.copy(evidenceFile, { preconditionOpts: { ifGenerationMatch: 0 } });
-  const [evidenceMetadata] = await evidenceFile.getMetadata();
-  const qrEvidence = {
-    path: qrPath,
-    sourcePath: qrSource.path,
-    size: Number(evidenceMetadata.size || qrSource.size),
-    contentType: String(evidenceMetadata.contentType || qrSource.contentType),
-    generation: String(evidenceMetadata.generation || ""),
-    md5Hash: String(evidenceMetadata.md5Hash || qrSource.md5Hash || "")
-  };
-  const walletRef = db.doc(`wallets/${uid}`);
-  const payoutRef = db.doc(`payoutMethods/${uid}/items/sham_cash`);
-  const reference = platformReference("WDR", requestRef.id);
-
-  await db.runTransaction(async transaction => {
-    const walletSnapshot = await transaction.get(walletRef);
-    const wallet = walletData(walletSnapshot.exists ? walletSnapshot.data() : {});
-    if (wallet.available < amount) throw new HttpsError("failed-precondition", "الرصيد المتاح غير كافٍ.");
-    const next = {
-      ...wallet,
-      available: wallet.available - amount,
-      pendingWithdrawal: wallet.pendingWithdrawal + amount,
-      updatedAt: FieldValue.serverTimestamp()
+  let result;
+  try {
+    await sourceFile.copy(evidenceFile, { preconditionOpts: { ifGenerationMatch: 0 } });
+    const [evidenceMetadata] = await evidenceFile.getMetadata();
+    const qrEvidence = {
+      path: qrPath,
+      sourcePath: qrSource.path,
+      size: Number(evidenceMetadata.size || qrSource.size),
+      contentType: String(evidenceMetadata.contentType || qrSource.contentType),
+      generation: String(evidenceMetadata.generation || ""),
+      md5Hash: String(evidenceMetadata.md5Hash || qrSource.md5Hash || "")
     };
-    transaction.set(walletRef, next, { merge: true });
-    transaction.set(payoutRef, {
-      providerId,
-      holderName,
-      walletNumber,
-      qrPath: qrSource.path,
-      latestEvidencePath: qrPath,
-      updatedAt: FieldValue.serverTimestamp()
-    }, { merge: true });
-    transaction.set(requestRef, {
-      reference,
-      userUid: uid,
-      userName: profile.name || "مستقل PikLance",
-      userEmail: profile.email || request.auth.token.email || "",
-      amount,
-      currency: CURRENCY,
-      currencyVersion: CURRENCY_VERSION,
-      providerId,
-      providerMode: "manual",
-      payout: { holderName, walletNumber, qrPath, evidence: qrEvidence },
-      status: "pending",
-      reviewWindow: "24-48 hours",
-      createdAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp()
+    const walletRef = db.doc(`wallets/${uid}`);
+    const payoutRef = db.doc(`payoutMethods/${uid}/items/sham_cash`);
+    const reference = platformReference("WDR", requestRef.id);
+
+    result = await db.runTransaction(async transaction => {
+      await transactionAccount(transaction, uid, { active: true });
+      const existing = previousResult(await transaction.get(requestRef));
+      if (existing) return existing;
+      const walletSnapshot = await transaction.get(walletRef);
+      const wallet = walletData(walletSnapshot.exists ? walletSnapshot.data() : {});
+      if (wallet.available < amount) throw new HttpsError("failed-precondition", "الرصيد المتاح غير كافٍ.");
+      const next = {
+        ...wallet,
+        available: wallet.available - amount,
+        pendingWithdrawal: wallet.pendingWithdrawal + amount,
+        updatedAt: FieldValue.serverTimestamp()
+      };
+      transaction.set(walletRef, next, { merge: true });
+      transaction.set(payoutRef, {
+        providerId,
+        holderName,
+        walletNumber,
+        qrPath: qrSource.path,
+        latestEvidencePath: qrPath,
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+      transaction.set(requestRef, {
+        reference,
+        userUid: uid,
+        userName: profile.name || "مستقل PikLance",
+        userEmail: profile.email || request.auth.token.email || "",
+        amount,
+        currency: CURRENCY,
+        currencyVersion: CURRENCY_VERSION,
+        providerId,
+        providerMode: "manual",
+        payout: { holderName, walletNumber, qrPath, evidence: qrEvidence },
+        status: "pending",
+        reviewWindow: "24-48 hours",
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp()
+      });
+      ledgerEntry(transaction, uid, {
+        type: "withdrawal_requested",
+        direction: "hold",
+        amount,
+        availableDelta: -amount,
+        heldDelta: 0,
+        pendingWithdrawalDelta: amount,
+        referenceType: "withdrawal",
+        referenceId: requestRef.id,
+        reference,
+        balanceAfter: next.available,
+        actorUid: uid
+      });
+      return { requestId: requestRef.id, reference, status: "pending" };
     });
-    ledgerEntry(transaction, uid, {
-      type: "withdrawal_requested",
-      direction: "hold",
-      amount,
-      availableDelta: -amount,
-      heldDelta: 0,
-      pendingWithdrawalDelta: amount,
-      referenceType: "withdrawal",
-      referenceId: requestRef.id,
-      reference,
-      balanceAfter: next.available,
-      actorUid: uid
-    });
-  });
-  return { requestId: requestRef.id, reference, status: "pending" };
+    return result;
+  } finally {
+    // On an uncertain commit, retain evidence rather than deleting a successful request's proof.
+    const saved = await requestRef.get().catch(() => null);
+    if (saved && saved.data()?.payout?.qrPath !== qrPath) {
+      await evidenceFile.delete({ ignoreNotFound: true }).catch(error => console.warn("Unable to clean unused payout evidence", error.code));
+    }
+  }
 });
 
 exports.reviewWithdrawalRequest = onCall({ region: REGION, enforceAppCheck: process.env.ENFORCE_APP_CHECK === "true" }, async request => {
@@ -270,12 +299,31 @@ exports.reviewWithdrawalRequest = onCall({ region: REGION, enforceAppCheck: proc
       throw new HttpsError("failed-precondition", "تم إنهاء هذا الطلب سابقاً.");
     }
     if (action === "processing") {
+      if (withdrawal.status === "processing") {
+        if (withdrawal.processingBy === admin.id) return;
+        throw new HttpsError("failed-precondition", "طلب السحب محجوز لموظف آخر. لا تحوّل المبلغ.");
+      }
       transaction.update(withdrawalRef, {
         status: "processing", processingBy: admin.id,
         processingAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
       });
       return;
     }
+
+    if (withdrawal.status === "processing" && withdrawal.processingBy !== admin.id) {
+      throw new HttpsError("permission-denied", "إنهاء الطلب متاح للموظف الذي بدأ التحويل فقط.");
+    }
+    if (action === "paid" && withdrawal.status !== "processing") {
+      throw new HttpsError("failed-precondition", "احجز الطلب ببدء التحويل أولاً.");
+    }
+    if (action === "reject" && withdrawal.status === "processing" && request.data?.confirmedNotTransferred !== true) {
+      throw new HttpsError("failed-precondition", "أكد عدم إرسال التحويل قبل إعادة الرصيد.");
+    }
+    const transferReference = cleanText(request.data?.transferReference, 100);
+    if (action === "paid" && transferReference.length < 4) {
+      throw new HttpsError("invalid-argument", "رقم حوالة السحب الفعلية مطلوب لتأكيد التحويل.");
+    }
+    await transactionAccount(transaction, withdrawal.userUid);
 
     const walletRef = db.doc(`wallets/${withdrawal.userUid}`);
     const walletSnapshot = await transaction.get(walletRef);
@@ -298,6 +346,7 @@ exports.reviewWithdrawalRequest = onCall({ region: REGION, enforceAppCheck: proc
       reviewedBy: admin.id,
       reviewedByName: admin.name || admin.email || "الإدارة",
       reviewedAt: FieldValue.serverTimestamp(),
+      ...(approved ? { transferReference } : {}),
       updatedAt: FieldValue.serverTimestamp()
     });
     ledgerEntry(transaction, withdrawal.userUid, {

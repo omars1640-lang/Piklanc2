@@ -141,6 +141,15 @@ async function openReview(kind, item) {
     ? `رقم حوالة شام كاش: ${item.transferReference || "-"}`
     : `الاسم: ${item.payout?.holderName || "-"} · المحفظة: ${item.payout?.walletNumber || "-"}`;
   $("paymentReviewReason").value = "";
+  $("paymentTransferReference").value = "";
+  $("paymentNotTransferred").checked = false;
+  const processing = kind === "withdrawal" && item.status === "processing";
+  const claimedByOther = processing && item.processingBy !== auth.currentUser?.uid;
+  $("paymentTransferReferenceWrap").hidden = !processing || claimedByOther;
+  $("paymentNotTransferredWrap").hidden = !processing || claimedByOther;
+  $("paymentReviewMessage").textContent = claimedByOther
+    ? "هذا الطلب قيد التحويل لدى موظف آخر. لا ترسل حوالة أخرى."
+    : processing ? "أرسل التحويل مرة واحدة، ثم أدخل رقم الحوالة لتأكيده." : "";
   const path = kind === "deposit" ? item.receiptPath : item.payout?.qrPath;
   const image = $("paymentReviewImage");
   image.hidden = true;
@@ -151,6 +160,7 @@ async function openReview(kind, item) {
   $("paymentApproveButton").textContent = kind === "deposit" ? "موافقة وإضافة الرصيد" : item.status === "processing" ? "تأكيد التحويل" : "بدء التحويل";
   $("paymentRejectButton").hidden = !["pending", "processing"].includes(item.status);
   $("paymentApproveButton").hidden = kind === "deposit" ? item.status !== "pending" : !["pending", "processing"].includes(item.status);
+  if (claimedByOther) { $("paymentRejectButton").hidden = true; $("paymentApproveButton").hidden = true; }
   if (!hasPermission("finance.manage")) {
     $("paymentRejectButton").hidden = true;
     $("paymentApproveButton").hidden = true;
@@ -165,24 +175,35 @@ function closeReview() {
 }
 
 async function runDecision(decision) {
-  if (!state.selected) return;
+  if (!state.selected || state.reviewing) return;
   const reason = $("paymentReviewReason").value.trim();
   if (decision === "reject" && reason.length < 3) {
     $("paymentReviewMessage").textContent = "اكتب سبب الرفض ليصل إلى المستخدم.";
     return;
   }
   $("paymentReviewMessage").textContent = "جاري تنفيذ القرار...";
+  state.reviewing = true;
+  $("paymentApproveButton").disabled = true;
+  $("paymentRejectButton").disabled = true;
   try {
     if (state.kind === "deposit") {
       await httpsCallable(functions, "reviewDepositRequest")({ requestId: state.selected.id, decision, reason });
     } else {
       const action = decision === "reject" ? "reject" : state.selected.status === "processing" ? "paid" : "processing";
-      await httpsCallable(functions, "reviewWithdrawalRequest")({ requestId: state.selected.id, action, reason });
+      await httpsCallable(functions, "reviewWithdrawalRequest")({
+        requestId: state.selected.id, action, reason,
+        transferReference: $("paymentTransferReference").value.trim(),
+        confirmedNotTransferred: $("paymentNotTransferred").checked
+      });
     }
     closeReview();
   } catch (error) {
     console.error("Payment review failed", error);
     $("paymentReviewMessage").textContent = error.message || "تعذر تنفيذ القرار.";
+  } finally {
+    state.reviewing = false;
+    $("paymentApproveButton").disabled = false;
+    $("paymentRejectButton").disabled = false;
   }
 }
 

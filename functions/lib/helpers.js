@@ -2,6 +2,7 @@ const { initializeApp, getApps } = require("firebase-admin/app");
 const { getFirestore, FieldValue, Timestamp } = require("firebase-admin/firestore");
 const { getStorage } = require("firebase-admin/storage");
 const { HttpsError } = require("firebase-functions/v2/https");
+const { createHash } = require("node:crypto");
 
 if (!getApps().length) initializeApp();
 
@@ -26,6 +27,26 @@ async function requireProfile(uid, type = "") {
   if (profile.status !== "active") throw new HttpsError("permission-denied", "الحساب غير نشط.");
   if (type && profile.accountType !== type) throw new HttpsError("permission-denied", "نوع الحساب غير مسموح.");
   return { id: uid, ...profile };
+}
+
+async function transactionAccount(transaction, uid, { active = false } = {}) {
+  const [user, deletion] = await Promise.all([
+    transaction.get(db.doc(`users/${uid}`)),
+    transaction.get(db.doc(`accountDeletionJobs/${uid}`))
+  ]);
+  if (deletion.exists || !user.exists || user.data().status === "deleting") {
+    throw new HttpsError("failed-precondition", "الحساب قيد الحذف أو غير متاح.");
+  }
+  if (active && user.data().status !== "active") throw new HttpsError("permission-denied", "الحساب غير نشط.");
+  return user.data();
+}
+
+function financialRequestId(kind, uid, value) {
+  const operationId = cleanText(value, 100);
+  if (!/^[A-Za-z0-9_-]{16,100}$/.test(operationId)) {
+    throw new HttpsError("invalid-argument", "حدّث الصفحة ثم أعد المحاولة؛ معرف العملية مطلوب.");
+  }
+  return createHash("sha256").update(`${kind}:${uid}:${operationId}`).digest("base64url");
 }
 
 async function adminAccess(uid) {
@@ -167,5 +188,6 @@ async function assertStorageObject(path, uid, root) {
 module.exports = {
   CURRENCY, CURRENCY_VERSION, FieldValue, HttpsError, REGION, Timestamp, assertStorageObject, storageBucket,
   cleanText, db, integerAmount, ledgerEntry, notification, platformReference,
-  queueEmail, requireAdmin, requireAuth, requireCurrencyReady, requireProfile, requireSuperAdmin, walletData
+  queueEmail, requireAdmin, requireAuth, requireCurrencyReady, requireProfile, requireSuperAdmin, walletData,
+  transactionAccount, financialRequestId
 };

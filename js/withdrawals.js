@@ -3,6 +3,7 @@ import { httpsCallable } from "https://www.gstatic.com/firebasejs/12.16.0/fireba
 import { getDownloadURL, ref as storageRef, uploadBytes } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-storage.js";
 import { db, functions, storage } from "./firebase.js";
 import { setSafeImageSource } from "./safe-image-url.js";
+import { financialIntent, completeFinancialIntent } from "./financial-intent.js";
 
 const state = { user: null, profile: null, wallet: {}, payout: {}, withdrawals: [], qrPreviewUrl: "", toast: () => {} };
 const $ = id => document.getElementById(id);
@@ -94,7 +95,11 @@ async function submit(event) {
       await uploadBytes(storageRef(storage, qrPath), qrFile, { contentType: qrFile.type });
     }
     const call = httpsCallable(functions, "requestWithdrawal");
-    const result = await call({ amount, providerId: "sham_cash", holderName, walletNumber, qrPath });
+    const payload = { amount, providerId: "sham_cash", holderName, walletNumber, qrPath };
+    const key = `withdrawal:${state.user.uid}`;
+    const operationId = financialIntent(key, { ...payload, file: qrFile ? [qrFile.name, qrFile.size, qrFile.lastModified] : null });
+    const result = await call({ ...payload, operationId });
+    completeFinancialIntent(key);
     $("withdrawAmount").value = "";
     $("withdrawQrFile").value = "";
     message.textContent = "";

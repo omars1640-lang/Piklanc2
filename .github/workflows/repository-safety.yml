@@ -66,6 +66,10 @@ jobs:
         working-directory: functions
         run: npm run check
 
+      - name: Reject undefined server references
+        working-directory: functions
+        run: npm run lint
+
       - name: Run Functions and scalability tests
         working-directory: functions
         run: npm test
@@ -76,3 +80,23 @@ jobs:
 
       - name: Check whitespace errors
         run: git diff --check HEAD~1 HEAD
+
+  emulator-security:
+    name: Critical workflows and security rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+        working-directory: functions
+      - name: Run only against the local demo project
+        run: npx --yes firebase-tools@15.23.0 emulators:exec --project demo-piklance-critical --config firebase.emulators.json --only firestore,storage "node --test --test-concurrency=1 functions/test/rules-emulator.test.cjs functions/test/financial-emulator.test.cjs"

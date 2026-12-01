@@ -1,6 +1,6 @@
 const { onCall } = require("firebase-functions/v2/https");
 const { createHash } = require("node:crypto");
-const { FieldValue, HttpsError, REGION, cleanText, db } = require("./helpers");
+const { FieldValue, HttpsError, REGION, cleanText, db, transactionAccount } = require("./helpers");
 
 const FRIENDS_BADGE = Object.freeze({
   id: "friends",
@@ -62,6 +62,7 @@ exports.consumeRegistrationCode = onCall({ region: REGION, enforceAppCheck: proc
   const useRef = db.doc(`promoCodeUses/${code}_${uid}`);
 
   return db.runTransaction(async transaction => {
+    await transactionAccount(transaction, uid);
     const [codeSnapshot, userSnapshot, priorUse, badgeSnapshot] = await Promise.all([
       transaction.get(codeRef),
       transaction.get(userRef),
