@@ -1,27 +1,37 @@
-import { collection, doc, getDoc, getDocs, query, where } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
+import { collection, doc, getDoc, orderBy, query, where } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-functions.js";
 import { getDownloadURL, ref as storageRef, uploadBytes } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-storage.js";
 import { db, functions, storage } from "./firebase.js";
 import { setSafeImageSource } from "./safe-image-url.js";
 import { financialIntent, completeFinancialIntent } from "./financial-intent.js";
+import { recordPager } from "./record-pager.js";
+import { appendUnique } from "./pagination-ui.js";
 
 const state = { user: null, profile: null, wallet: {}, payout: {}, withdrawals: [], qrPreviewUrl: "", toast: () => {} };
 const $ = id => document.getElementById(id);
 const money = value => `${Number(value || 0).toLocaleString("en-US")} ل.س`;
 const toDate = value => value?.toDate?.() || (value ? new Date(value) : null);
 const labels = { pending: "بانتظار المراجعة", processing: "قيد التحويل", paid: "تم التحويل", rejected: "مرفوض" };
+const loadWithdrawals = recordPager({
+  source: () => query(collection(db, "withdrawalRequests"), where("userUid", "==", state.user.uid), orderBy("createdAt", "desc")),
+  anchor: () => $("withdrawalHistory"), id: "withdrawalHistoryLoadMore",
+  onPage: (items, reset) => { state.withdrawals = reset ? items : appendUnique(state.withdrawals, items); render(false); },
+  onError: () => state.toast("تعذر تحميل سجل السحب. حاول مجدداً.")
+});
 
-function render() {
+function render(updatePayout = true) {
   $("freelancerAvailableWallet").textContent = money(state.wallet.available);
   $("freelancerPendingWithdrawal").textContent = money(state.wallet.pendingWithdrawal);
   $("freelancerLifetimeEarnings").textContent = money(state.wallet.lifetimeEarnings);
   $("withdrawAvailableHint").textContent = `الرصيد المتاح حالياً: ${money(state.wallet.available)}`;
-  $("withdrawHolderName").value = state.payout.holderName || state.profile.name || "";
-  $("withdrawWalletNumber").value = state.payout.walletNumber || "";
-  const preview = $("withdrawQrPreview");
-  if (state.payout.qrUrl) {
-    preview.hidden = !setSafeImageSource(preview, state.payout.qrUrl);
-  } else preview.hidden = true;
+  if (updatePayout) {
+    $("withdrawHolderName").value = state.payout.holderName || state.profile.name || "";
+    $("withdrawWalletNumber").value = state.payout.walletNumber || "";
+    const preview = $("withdrawQrPreview");
+    if (state.payout.qrUrl) {
+      preview.hidden = !setSafeImageSource(preview, state.payout.qrUrl);
+    } else preview.hidden = true;
+  }
 
   const rows = state.withdrawals.map(item => {
     const row = document.createElement("article");
@@ -42,16 +52,14 @@ function render() {
 }
 
 async function refresh() {
-  const [walletSnapshot, payoutSnapshot, requestsSnapshot] = await Promise.all([
+  const [walletSnapshot, payoutSnapshot] = await Promise.all([
     getDoc(doc(db, "wallets", state.user.uid)),
-    getDoc(doc(db, "payoutMethods", state.user.uid, "items", "sham_cash")),
-    getDocs(query(collection(db, "withdrawalRequests"), where("userUid", "==", state.user.uid)))
+    getDoc(doc(db, "payoutMethods", state.user.uid, "items", "sham_cash"))
   ]);
   state.wallet = walletSnapshot.exists() ? walletSnapshot.data() : { available: 0, pendingWithdrawal: 0, lifetimeEarnings: 0 };
   state.payout = payoutSnapshot.exists() ? payoutSnapshot.data() : {};
   if (state.payout.qrPath) state.payout.qrUrl = await getDownloadURL(storageRef(storage, state.payout.qrPath)).catch(() => "");
-  state.withdrawals = requestsSnapshot.docs.map(item => ({ id: item.id, ...item.data() }))
-    .sort((a, b) => (toDate(b.createdAt)?.getTime() || 0) - (toDate(a.createdAt)?.getTime() || 0));
+  await loadWithdrawals(true);
   render();
   if (state.qrPreviewUrl) URL.revokeObjectURL(state.qrPreviewUrl);
   state.qrPreviewUrl = "";

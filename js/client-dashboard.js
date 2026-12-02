@@ -1,7 +1,7 @@
 import "./platform-guard.js";
 import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js";
 import {
-  addDoc, collection, doc, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter, updateDoc, where, writeBatch
+  addDoc, average, collection, count, doc, getAggregateFromServer, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter, updateDoc, where, writeBatch
 } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import {
   deleteObject, getDownloadURL, ref as storageRef, uploadBytes
@@ -25,7 +25,9 @@ const state = {
   user: null, profile: null, orders: [], favorites: [], tickets: [], notifications: [], reviews: [], receivedReviews: [],
   pendingOrderAction: null, pendingReviewOrder: null,
   avatarFile: null, avatarRemoved: false, avatarPreviewUrl: "",
+  buyerRating: { count: 0, average: 0 },
   pages: {
+    favorites: { cursor: null, hasMore: false, loading: false },
     orders: { cursor: null, hasMore: false, loading: false },
     tickets: { cursor: null, hasMore: false, loading: false },
     notifications: { cursor: null, hasMore: false, loading: false }
@@ -221,11 +223,11 @@ function renderProfile() {
 }
 
 function renderBuyerRating() {
-  const count = state.receivedReviews.length;
-  const average = count ? state.receivedReviews.reduce((sum, review) => sum + Number(review.rating || 0), 0) / count : 0;
-  if ($("buyerRatingAverage")) $("buyerRatingAverage").textContent = average.toFixed(1);
+  const count = state.buyerRating?.count;
+  const average = state.buyerRating?.average || 0;
+  if ($("buyerRatingAverage")) $("buyerRatingAverage").textContent = count == null ? "—" : average.toFixed(1);
   if ($("buyerRatingStars")) $("buyerRatingStars").textContent = formatStars(average);
-  if ($("buyerRatingCount")) $("buyerRatingCount").textContent = count;
+  if ($("buyerRatingCount")) $("buyerRatingCount").textContent = count ?? "—";
 }
 
 function renderAvatars(url, name) {
@@ -477,6 +479,10 @@ async function saveAccount(event) {
 }
 
 const clientPageConfig = {
+  favorites: {
+    source: uid => collection(db, "favorites", uid, "services"),
+    constraints: () => [], anchorId: "favoritesList", render: renderFavorites
+  },
   orders: {
     source: uid => collection(db, "orders"),
     constraints: uid => [where("buyerUid", "==", uid), orderBy("createdAt", "desc")],
@@ -521,6 +527,13 @@ async function loadClientPage(kind, reset = false) {
     const visibleDocs = snapshot.docs.slice(0, DASHBOARD_PAGE_SIZE);
     const additions = visibleDocs.map(item => ({ id: item.id, ...item.data() }));
     state[kind] = reset ? additions : appendUnique(state[kind], additions);
+    if (kind === "orders") {
+      const ids = additions.filter(order => order.status === "completed").map(order => order.id);
+      if (ids.length) {
+        const reviews = await getDocs(query(collection(db, "reviews"), where("reviewerUid", "==", state.user.uid), where("orderId", "in", ids)));
+        state.reviews = appendUnique(state.reviews, reviews.docs.map(item => ({ id: item.id, ...item.data() })));
+      }
+    }
     page.cursor = visibleDocs.at(-1) || null;
     page.hasMore = snapshot.docs.length > DASHBOARD_PAGE_SIZE;
     config.render();
@@ -535,16 +548,13 @@ async function loadClientPage(kind, reset = false) {
 
 async function loadWorkspace() {
   const uid = state.user.uid;
-  const [favoritesSnapshot, reviewsSnapshot, receivedReviewsSnapshot] = await Promise.all([
-    getDocs(collection(db, "favorites", uid, "services")),
-    getDocs(query(collection(db, "reviews"), where("reviewerUid", "==", uid))).catch(() => ({ docs: [] })),
-    getDocs(query(collection(db, "reviews"), where("targetUid", "==", uid))).catch(() => ({ docs: [] }))
-  ]);
-  state.favorites = favoritesSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-  state.reviews = sortNewest(reviewsSnapshot.docs.map(item => ({ id: item.id, ...item.data() })));
-  state.receivedReviews = sortNewest(receivedReviewsSnapshot.docs.map(item => ({ id: item.id, ...item.data() })).filter(item => item.targetType === "buyer"));
+  const rating = await getAggregateFromServer(query(collection(db, "reviews"), where("targetUid", "==", uid),
+    where("targetType", "==", "buyer"), where("status", "==", "published")), { count: count(), average: average("rating") })
+    .catch(error => { console.warn("Unable to load buyer rating", error); return null; });
+  state.buyerRating = rating ? { count: rating.data().count, average: rating.data().average || 0 } : null;
   await Promise.all([
     loadClientPage("orders", true),
+    loadClientPage("favorites", true),
     loadClientPage("tickets", true),
     loadClientPage("notifications", true)
   ]);

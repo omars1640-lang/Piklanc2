@@ -13,11 +13,17 @@ async function applyCounter(event, field, delta) {
   const articleId = event.params.articleId;
   const articleRef = db.doc(`articles/${articleId}`);
   const markerRef = eventReference(event.id);
+  const balanceRef = db.doc(`systemEvents/article_balance_${articleId}_${field}`);
   await db.runTransaction(async transaction => {
-    const [marker, article] = await Promise.all([transaction.get(markerRef), transaction.get(articleRef)]);
+    const [marker, article, balance] = await Promise.all([
+      transaction.get(markerRef), transaction.get(articleRef), transaction.get(balanceRef)
+    ]);
     if (marker.exists || !article.exists) return;
-    const current = Number(article.data()[field] || 0);
-    transaction.update(articleRef, { [field]: Math.max(0, current + delta) });
+    // Keep the signed balance: clamping each delta loses deletes delivered before creates.
+    const current = Number(balance.exists ? balance.data().value : article.data()[field] || 0);
+    const value = current + delta;
+    transaction.set(balanceRef, { type: "article_balance", articleId, field, value });
+    transaction.update(articleRef, { [field]: Math.max(0, value) });
     transaction.set(markerRef, {
       type: "article_counter", articleId, field, delta,
       createdAt: FieldValue.serverTimestamp(),

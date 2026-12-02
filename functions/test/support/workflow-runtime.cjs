@@ -51,27 +51,30 @@ function database(initial) {
     update: async data => write("update", key, data), delete: async () => write("delete", key),
     collection: name => collection(`${key}/${name}`)
   }; }
-  function collection(key, filters = [], maximum = Infinity, group = false) {
+  function collection(key, filters = [], maximum = Infinity, group = false, after = null) {
     const query = {
       doc: id => reference(`${key}/${id || `mock${String(++serial).padStart(14, "0")}`}`),
-      where: (field, op, value) => collection(key, [...filters, [field, op, value]], maximum, group),
-      limit: count => collection(key, filters, count, group),
+      where: (field, op, value) => collection(key, [...filters, [field, op, value]], maximum, group, after),
+      limit: count => collection(key, filters, count, group, after),
+      startAfter: snapshot => collection(key, filters, maximum, group, snapshot.ref.path),
       orderBy: () => query,
       get: async () => {
         if (group && db.failIndex) throw Object.assign(new Error("Missing index"), { code: 9 });
-        const docs = [...rows.keys()].filter(name => group ? name.split("/").at(-2) === key : name.startsWith(`${key}/`) && name.split("/").length === key.split("/").length + 1)
+        const names = [...rows.keys()].filter(name => group ? name.split("/").at(-2) === key : name.startsWith(`${key}/`) && name.split("/").length === key.split("/").length + 1)
           .filter(name => filters.every(([field, op, value]) => {
             const item = field === "__name__" ? name.split("/").at(-1) : valueAt(rows.get(name), field);
             if (op === "==") return item === value;
+            if (op === "in") return value.includes(item);
             if (op === "array-contains") return item?.includes(value);
             if (op === ">=") return item >= value;
             if (op === "<=") return item <= value;
             if (op === "<") return item < value;
             throw new Error(`Unsupported test operator ${op}`);
-          })).slice(0, maximum).map(snapshot);
+          }));
+        const docs = names.slice(after ? names.indexOf(after) + 1 : 0).slice(0, maximum).map(snapshot);
         return { docs, size: docs.length, empty: !docs.length };
       },
-      count: () => ({ get: async () => ({ data: () => ({ count: [...rows.keys()].filter(name => name.startsWith(`${key}/`)).length }) }) })
+      count: () => ({ get: async () => { const result = await query.get(); return { data: () => ({ count: result.size }) }; } })
     };
     return query;
   }
@@ -139,7 +142,11 @@ function runtime(initial = {}) {
     }
   };
   const auth = { deleted: [], fail: false, deleteUser: async uid => { if (auth.fail) throw new Error("Auth unavailable"); auth.deleted.push(uid); }, revokeRefreshTokens: async () => {} };
+  const smtp = { sent: [], error: null, sendMail: async mail => { if (smtp.error) throw smtp.error; smtp.sent.push(mail); return { messageId: mail.messageId }; } };
   const deps = {
+    "nodemailer": { createTransport: () => smtp },
+    "firebase-functions/params": { defineSecret: name => ({ value: () => name === "SMTP_USER" ? "info@piklance.com" : "test-only" }) },
+    "firebase-functions/v2/firestore": { onDocumentCreated: (options, handler) => handler, onDocumentWritten: (options, handler) => handler },
     "firebase-admin/app": { getApps: () => [{}], initializeApp() {} },
     "firebase-admin/firestore": { getFirestore: () => db, FieldValue, Timestamp, FieldPath: { documentId: () => "__name__" } },
     "firebase-admin/storage": { getStorage: () => ({ bucket: () => bucket }) },
@@ -158,6 +165,6 @@ function runtime(initial = {}) {
     return module.exports;
   }
   const request = (uid, data = {}) => ({ auth: { uid, token: { email_verified: true, email: db.rows.get(`users/${uid}`)?.email || "buyer@example.test", auth_time: Math.floor(Date.now() / 1000) } }, data });
-  return { db, load, request, files, storage, auth, Timestamp };
+  return { db, load, request, files, storage, auth, smtp, Timestamp };
 }
 module.exports = { runtime, Timestamp };

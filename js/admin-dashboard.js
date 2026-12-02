@@ -159,14 +159,15 @@ function renderAdminCollection(kind) {
   }
 }
 
-function adminCollectionButton(kind) {
+function adminCollectionButtons(kind) {
   const config = adminCollectionConfig[kind];
-  const anchorElement = document.getElementById(config.anchorId);
-  const anchor = anchorElement?.closest(".table-wrap") || anchorElement;
-  return ensureLoadMoreButton({
-    anchor,
-    id: `${config.anchorId}LoadMore`,
-    onClick: () => loadAdminCollectionPage(kind, false)
+  const ids = kind === "users" ? [config.anchorId, "verificationTable", "ranksTable", "badgeUserSelect"] : [config.anchorId];
+  return ids.map(id => {
+    const element = document.getElementById(id);
+    return ensureLoadMoreButton({
+      anchor: element?.closest(".table-wrap") || element,
+      id: `${id}LoadMore`, onClick: () => loadAdminCollectionPage(kind, false)
+    });
   });
 }
 
@@ -175,9 +176,18 @@ async function loadAdminCollectionPage(kind, reset = false) {
   const page = state.collectionPages[kind];
   if (!config || page.loading || (!reset && !page.hasMore)) return;
   page.loading = true;
-  const button = adminCollectionButton(kind);
-  updateLoadMoreButton(button, { hasMore: true, loading: true });
+  const buttons = adminCollectionButtons(kind);
+  buttons.forEach(button => updateLoadMoreButton(button, { hasMore: true, loading: true }));
   try {
+    if (kind === "users") {
+      const snapshot = await loadUsersForCurrentPermission(true, reset ? null : page.cursor);
+      const additions = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+      state.users = reset ? additions : appendUnique(state.users, additions);
+      page.cursor = snapshot.cursor;
+      page.hasMore = snapshot.hasMore;
+      renderAdminCollection(kind);
+      return;
+    }
     const constraints = [orderBy(config.orderField, "desc")];
     if (!reset && page.cursor) constraints.push(startAfter(page.cursor));
     constraints.push(limit(ADMIN_COLLECTION_PAGE_SIZE + 1));
@@ -193,7 +203,7 @@ async function loadAdminCollectionPage(kind, reset = false) {
     showToast("تعذر تحميل سجلات إضافية. حاول مجدداً.");
   } finally {
     page.loading = false;
-    updateLoadMoreButton(button, { hasMore: page.hasMore, loading: false });
+    buttons.forEach(button => updateLoadMoreButton(button, { hasMore: page.hasMore, loading: false }));
   }
 }
 
@@ -269,10 +279,8 @@ function button(label, className, handler) {
 }
 
 function completedOrdersFor(uid) {
-  if (state.orders.length || hasPermission("finance.view")) {
-    return state.orders.filter(order => order.freelancerUid === uid && ["completed", "released"].includes(order.status)).length;
-  }
-  return Number(state.users.find(user => user.id === uid)?.rank?.completedServices || 0);
+  const user = state.users.find(user => user.id === uid);
+  return Number(user?.completedServicesCount ?? user?.rank?.completedServices ?? 0);
 }
 
 function automaticRank(completed) {
@@ -483,7 +491,7 @@ function renderPromotions() {
     return user.status === "active"
       && (!userSearch || haystack.includes(userSearch))
       && (userTypeFilter === "all" || user.accountType === userTypeFilter || user.role === userTypeFilter);
-  }).slice(0, 80);
+  });
   const badges = state.badges.length ? state.badges : Object.values(defaultBadges);
   const configuredRanks = new Map(rankLevels.filter(item => item.id !== "auto").map(item => [item.id, item]));
   state.users.forEach(user => {
@@ -1255,30 +1263,7 @@ async function syncAutomaticRanks() {
 
 async function loadDashboardMetrics() {
   if (!hasPermission("overview.view")) return null;
-  const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-  const requests = {
-    totalUsers: getCountFromServer(collection(db, "users")),
-    activeFreelancers: getCountFromServer(query(collection(db, "users"), where("accountType", "==", "freelancer"), where("status", "==", "active"))),
-    pendingUsers: getCountFromServer(query(collection(db, "users"), where("status", "==", "pending"))),
-    activeUsers: getCountFromServer(query(collection(db, "users"), where("status", "==", "active"))),
-    buyers: getCountFromServer(query(collection(db, "users"), where("accountType", "==", "buyer"))),
-    freelancers: getCountFromServer(query(collection(db, "users"), where("accountType", "==", "freelancer"))),
-    totalChats: getCountFromServer(collection(db, "chats")),
-    activeChatsWeek: getCountFromServer(query(collection(db, "chats"), where("lastUpdated", ">=", weekAgo))),
-    serviceChats: getCountFromServer(query(collection(db, "chats"), where("context.serviceId", ">", "")))
-  };
-  const entries = await Promise.all(Object.entries(requests).map(async ([key, request]) => {
-    try {
-      const snapshot = await request;
-      return [key, snapshot.data().count];
-    } catch (error) {
-      console.warn(`Unable to load dashboard metric ${key}`, error);
-      return [key, null];
-    }
-  }));
-  const metrics = Object.fromEntries(entries);
-  if (metrics.totalUsers != null && metrics.activeUsers != null) metrics.inactiveUsers = metrics.totalUsers - metrics.activeUsers;
-  return metrics;
+  return (await httpsCallable(functions, "getAdminDashboardMetrics")()).data;
 }
 
 function settledSnapshot(result, label, fallback = { docs: [] }) {
@@ -1287,14 +1272,11 @@ function settledSnapshot(result, label, fallback = { docs: [] }) {
   return fallback;
 }
 
-async function loadUsersForCurrentPermission(needsUsers) {
+async function loadUsersForCurrentPermission(needsUsers, cursor = null) {
   if (!needsUsers) return { docs: [] };
-  if (hasPermission("users.view") || hasPermission("verifications.view")) {
-    return getDocs(query(collection(db, "users"), orderBy("createdAt", "desc"), limit(ADMIN_COLLECTION_PAGE_SIZE + 1)));
-  }
-  const result = await httpsCallable(functions, "getAdminUserSummaries")();
+  const result = await httpsCallable(functions, "getAdminUserSummaries")({ cursor });
   return {
-    canPaginate: false,
+    serverPage: true, cursor: result.data?.cursor || null, hasMore: result.data?.hasMore === true,
     docs: (Array.isArray(result.data?.users) ? result.data.users : []).map(user => ({
       id: user.id,
       data: () => {
@@ -1307,13 +1289,13 @@ async function loadUsersForCurrentPermission(needsUsers) {
 
 function applyInitialAdminSnapshot(kind, snapshot) {
   const page = state.collectionPages[kind];
-  const visibleDocs = snapshot.canPaginate === false
+  const visibleDocs = snapshot.serverPage
     ? snapshot.docs
     : snapshot.docs.slice(0, ADMIN_COLLECTION_PAGE_SIZE);
   state[kind] = visibleDocs.map(item => ({ id: item.id, ...item.data() }));
-  page.cursor = snapshot.canPaginate === false ? null : visibleDocs.at(-1) || null;
-  page.hasMore = snapshot.canPaginate !== false && snapshot.docs.length > ADMIN_COLLECTION_PAGE_SIZE;
-  updateLoadMoreButton(adminCollectionButton(kind), { hasMore: page.hasMore });
+  page.cursor = snapshot.serverPage ? snapshot.cursor : visibleDocs.at(-1) || null;
+  page.hasMore = snapshot.serverPage ? snapshot.hasMore : snapshot.docs.length > ADMIN_COLLECTION_PAGE_SIZE;
+  adminCollectionButtons(kind).forEach(button => updateLoadMoreButton(button, { hasMore: page.hasMore }));
 }
 
 async function loadData() {
@@ -1428,8 +1410,7 @@ function printableUserHtml(user) {
     ["نوع الحساب", accountTypeLabel(user.accountType)],
     ["الحالة", statusLabels[user.status] || user.status],
     ["التخصص", user.specialty],
-    ["رقم الهوية", user.idNumber],
-    ["الاسم في الهوية", user.idName],
+    ...(hasPermission("verifications.view") ? [["رقم الهوية", user.idNumber], ["الاسم في الهوية", user.idName]] : []),
     ["تاريخ التسجيل", formatDate(user.createdAt, true)],
     ["معرف الحساب", user.id]
   ].map(([label, value]) => `<tr><th>${escapeHtml(label)}</th><td>${escapeHtml(value || "-")}</td></tr>`).join("");
@@ -1471,7 +1452,7 @@ function openUserModal(userId) {
   ].forEach(([label, value]) => grid.appendChild(detailField(label, value)));
   elements.modalBody.append(summary, grid);
 
-  if (user.accountType === "freelancer") {
+  if (user.accountType === "freelancer" && hasPermission("verifications.view")) {
     const section = document.createElement("section");
     section.className = "identity-section";
     const title = document.createElement("h3");

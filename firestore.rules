@@ -10,6 +10,12 @@ service cloud.firestore {
       return signedIn() && request.auth.token.email_verified == true;
     }
 
+    function registrationAllowed(accountType) {
+      let path = /databases/$(database)/documents/platformSettings/general;
+      return !exists(path) || (get(path).data.get("registrationsEnabled", true) != false
+        && (accountType != "freelancer" || get(path).data.get("freelancerApplicationsEnabled", true) != false));
+    }
+
     function accountPresent(userId) {
       return exists(/databases/$(database)/documents/users/$(userId))
         && !exists(/databases/$(database)/documents/accountDeletionJobs/$(userId));
@@ -241,6 +247,7 @@ service cloud.firestore {
           && request.auth.uid == userId
           && resource.data.accountType == "freelancer"
           && resource.data.status == "rejected"
+          && registrationAllowed("freelancer")
           && request.resource.data.accountType == resource.data.accountType
           && request.resource.data.email == resource.data.email
           && request.resource.data.createdAt == resource.data.createdAt
@@ -283,6 +290,7 @@ service cloud.firestore {
 
       allow create: if signedIn()
         && request.auth.uid == userId
+        && registrationAllowed(request.resource.data.accountType)
         && request.resource.data.email == request.auth.token.email
         && !request.resource.data.keys().hasAny(["role"])
         && request.resource.data.keys().hasOnly([
@@ -323,10 +331,9 @@ service cloud.firestore {
         );
 
       allow get: if signedIn() && (request.auth.uid == userId
-        || hasAdminPermission("users.view") || hasAdminPermission("verifications.view")
-        || isSuperAdmin());
-      allow list: if hasAdminPermission("users.view")
         || hasAdminPermission("verifications.view")
+        || isSuperAdmin());
+      allow list: if hasAdminPermission("verifications.view")
         || isSuperAdmin();
 
       allow update: if validAdminRankUpdate()

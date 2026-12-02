@@ -50,6 +50,7 @@ exports.getFinancialReport = financeReports.getFinancialReport;
 exports.consumeRegistrationCode = access.consumeRegistrationCode;
 exports.validateRegistrationCode = access.validateRegistrationCode;
 exports.getAdminUserSummaries = adminData.getAdminUserSummaries;
+exports.getAdminDashboardMetrics = adminData.getAdminDashboardMetrics;
 exports.subscribeLaunch = publicEndpoints.subscribeLaunch;
 exports.createSupportTicket = publicEndpoints.createSupportTicket;
 exports.createOrderReview = reviews.createOrderReview;

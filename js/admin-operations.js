@@ -155,8 +155,8 @@ function notificationData(title, body, link, type) {
 async function serviceOwnerEmail(service) {
   if (service.ownerEmail) return service.ownerEmail;
   if (!service.ownerUid) return "";
-  const snapshot = await getDoc(doc(db, "users", service.ownerUid)).catch(() => null);
-  return snapshot?.exists() ? (snapshot.data().email || "") : "";
+  const result = await httpsCallable(functions, "getAdminUserSummaries")({ userId: service.ownerUid });
+  return result.data?.users?.[0]?.email || "";
 }
 
 function openAdminConfirm({ title, message, actionLabel = "تأكيد", onConfirm }) {

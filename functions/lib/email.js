@@ -1,4 +1,5 @@
 const nodemailer = require("nodemailer");
+const crypto = require("node:crypto");
 const { defineSecret } = require("firebase-functions/params");
 const { onDocumentCreated } = require("firebase-functions/v2/firestore");
 const { onCall } = require("firebase-functions/v2/https");
@@ -99,29 +100,46 @@ exports.sendQueuedEmail = onDocumentCreated({
 }, async event => {
   const snapshot = event.data;
   if (!snapshot) return;
-  const mail = snapshot.data();
-  if (mail.status === "sent") return;
-  if (!validRecipient(mail.to)) {
-    await snapshot.ref.update({ status: "invalid_recipient", updatedAt: FieldValue.serverTimestamp() });
-    return;
-  }
   const user = SMTP_USER.value();
   const pass = SMTP_PASS.value();
-  if (!user || !pass) {
-    await snapshot.ref.update({ status: "configuration_required", updatedAt: FieldValue.serverTimestamp() });
-    console.error("SMTP secrets are not configured");
-    return;
-  }
+  const claimId = crypto.randomUUID();
+  const mail = await db.runTransaction(async transaction => {
+    const current = await transaction.get(snapshot.ref);
+    if (!current.exists) return null;
+    const mail = current.data();
+    if (["sent", "invalid_recipient", "delivery_unknown"].includes(mail.status)) return null;
+    if (mail.status === "sending") {
+      if (Number(mail.leaseUntil || 0) > Date.now()) throw new Error("Email is already being sent; retry later");
+      // SMTP cannot guarantee exactly-once delivery after a crash; require review, not a duplicate.
+      transaction.update(snapshot.ref, { status: "delivery_unknown", updatedAt: FieldValue.serverTimestamp() });
+      console.error("Email delivery requires manual verification", snapshot.id);
+      return null;
+    }
+    if (!validRecipient(mail.to)) {
+      transaction.update(snapshot.ref, { status: "invalid_recipient", updatedAt: FieldValue.serverTimestamp() });
+      return null;
+    }
+    if (!user || !pass) throw new Error("SMTP secrets are not configured");
+    transaction.update(snapshot.ref, {
+      status: "sending", claimId, leaseUntil: Date.now() + 10 * 60 * 1000,
+      attempts: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp()
+    });
+    return mail;
+  });
+  if (!mail) return;
   const transport = nodemailer.createTransport({
     host: "smtp.gmail.com",
     port: 465,
     secure: true,
     disableFileAccess: true,
     disableUrlAccess: true,
+    connectionTimeout: 30000, greetingTimeout: 30000, socketTimeout: 60000,
     auth: { user, pass }
   });
+  let result;
   try {
-    const result = await transport.sendMail({
+    result = await transport.sendMail({
+      messageId: `<${crypto.createHash("sha256").update(snapshot.ref.path).digest("hex")}@piklance.com>`,
       from: mail.from || "PikLance <info@piklance.com>",
       replyTo: mail.replyTo || "info@piklance.com",
       to: { address: String(mail.to).trim(), name: "" },
@@ -129,21 +147,23 @@ exports.sendQueuedEmail = onDocumentCreated({
       text: mail.text,
       html: mail.html || undefined
     });
-    await snapshot.ref.update({
-      status: "sent",
-      providerMessageId: result.messageId || "",
-      sentAt: FieldValue.serverTimestamp(),
-      updatedAt: FieldValue.serverTimestamp()
-    });
   } catch (error) {
+    const retrySafe = ["ECONNECTION", "EDNS", "EAUTH", "EENVELOPE"].includes(error.code)
+      || (Number(error.responseCode) >= 400 && Number(error.responseCode) <= 599);
     await snapshot.ref.update({
-      status: "failed",
+      status: retrySafe ? "failed" : "delivery_unknown",
       lastError: String(error.message || error).slice(0, 500),
-      attempts: FieldValue.increment(1),
       updatedAt: FieldValue.serverTimestamp()
     });
-    throw error;
+    if (retrySafe) throw error;
+    console.error("Email delivery requires manual verification", snapshot.id);
+    return;
   }
+  // A database failure after SMTP acceptance must never reset this message to failed.
+  await snapshot.ref.update({
+    status: "sent", providerMessageId: result.messageId || "",
+    sentAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp()
+  });
 });
 
 exports._test = { validRecipient, escapeHtml };
