@@ -108,23 +108,26 @@ function deletedOrderFields(document, uid, deletedUid, accountName) {
 
 async function deletionPreflight(uid, transaction) {
   const read = reference => transaction.get(reference);
-  const [userSnapshot, walletSnapshot, buyerOrders, freelancerOrders, deposits, withdrawals] = await Promise.all([
+  const sources = [
+    ["orders", "buyerUid", TERMINAL_ORDER_STATUSES], ["orders", "freelancerUid", TERMINAL_ORDER_STATUSES],
+    ["depositRequests", "userUid", TERMINAL_DEPOSIT_STATUSES], ["withdrawalRequests", "userUid", TERMINAL_WITHDRAWAL_STATUSES]
+  ];
+  const [userSnapshot, walletSnapshot, unsettled] = await Promise.all([
     read(db.doc(`users/${uid}`)), read(db.doc(`wallets/${uid}`)),
-    read(db.collection("orders").where("buyerUid", "==", uid)),
-    read(db.collection("orders").where("freelancerUid", "==", uid)),
-    read(db.collection("depositRequests").where("userUid", "==", uid)),
-    read(db.collection("withdrawalRequests").where("userUid", "==", uid))
+    Promise.all(sources.map(async ([collection, field, statuses]) => {
+      const source = db.collection(collection).where(field, "==", uid);
+      const [total, closed] = await Promise.all([read(source.count()), read(source.where("status", "in", [...statuses]).count())]);
+      // Comparing totals also catches malformed legacy records with a missing status.
+      return total.data().count !== closed.data().count;
+    }))
   ]);
   if (!userSnapshot.exists) throw new HttpsError("not-found", "الحساب غير موجود.");
   const user = userSnapshot.data();
   if (user.role === "admin") throw new HttpsError("permission-denied", "لا يمكن حذف حسابات الإدارة من لوحة المستخدم.");
-  const orders = new Map([...buyerOrders.docs, ...freelancerOrders.docs].map(item => [item.id, item.data()]));
-  const blockers = financialDeletionBlockers({
-    wallet: walletSnapshot.data() || {},
-    orders: [...orders.values()],
-    deposits: deposits.docs.map(item => item.data()),
-    withdrawals: withdrawals.docs.map(item => item.data())
-  });
+  const blockers = financialDeletionBlockers({ wallet: walletSnapshot.data() || {} });
+  if (unsettled[0] || unsettled[1]) blockers.push("orders");
+  if (unsettled[2]) blockers.push("deposits");
+  if (unsettled[3]) blockers.push("withdrawals");
   if (blockers.length) {
     const messages = {
       wallet: "يجب تصفير الرصيد المتاح والمحجوز قبل حذف الحساب.",
@@ -134,27 +137,21 @@ async function deletionPreflight(uid, transaction) {
     };
     throw new HttpsError("failed-precondition", blockers.map(item => messages[item]).join(" "));
   }
-  return { user, deposits: deposits.docs, withdrawals: withdrawals.docs };
+  return { user };
 }
 
-async function anonymizeFinancialRecords(deletedUid, accountName, depositDocuments, withdrawalDocuments) {
-  const writer = db.bulkWriter();
-  depositDocuments.forEach(document => writer.update(document.ref, {
+async function anonymizeFinancialRecords(uid, deletedUid, accountName) {
+  await settleCleanup(["depositRequests", "withdrawalRequests"].map(collection => updateQuery(
+    db.collection(collection).where("userUid", "==", uid), () => ({
     userUid: deletedUid,
     userName: accountName,
     userEmail: FieldValue.delete(),
     accountDeletedAt: FieldValue.serverTimestamp()
-  }));
-  withdrawalDocuments.forEach(document => writer.update(document.ref, {
-    userUid: deletedUid,
-    userName: accountName,
-    userEmail: FieldValue.delete(),
-    accountDeletedAt: FieldValue.serverTimestamp()
-  }));
-  await writer.close();
+    })
+  )));
 }
 
-async function deletePrivateAccountData(uid, email, deletedUid, accountName, depositDocuments, withdrawalDocuments) {
+async function deletePrivateAccountData(uid, email, deletedUid, accountName) {
   const chatsQuery = db.collection("chats").where("participantUids", "array-contains", uid);
   const supportByUid = db.collection("supportTickets").where("requesterUid", "==", uid);
   const supportByEmail = email ? db.collection("supportTickets").where("requesterEmail", "==", email) : null;
@@ -226,12 +223,13 @@ async function deletePrivateAccountData(uid, email, deletedUid, accountName, dep
     ]);
   }
 
-  await anonymizeFinancialRecords(deletedUid, accountName, depositDocuments, withdrawalDocuments);
+  await anonymizeFinancialRecords(uid, deletedUid, accountName);
   await settleCleanup([
     db.recursiveDelete(db.doc(`favorites/${uid}`)),
     db.recursiveDelete(db.doc(`notifications/${uid}`)),
     db.recursiveDelete(db.doc(`payoutMethods/${uid}`)),
     db.doc(`accountBenefits/${uid}`).delete(),
+    db.doc(`referralCounters/${uid}`).delete(),
     db.doc(`wallets/${uid}`).delete()
   ]);
 }
@@ -294,11 +292,7 @@ async function runDeletion(uid, job, runId) {
   }
   try {
     if (job.stage === "private") {
-      const [deposits, withdrawals] = await Promise.all([
-        db.collection("depositRequests").where("userUid", "==", uid).get(),
-        db.collection("withdrawalRequests").where("userUid", "==", uid).get()
-      ]);
-      await deletePrivateAccountData(uid, job.email, job.deletedUid, job.accountName, deposits.docs, withdrawals.docs);
+      await deletePrivateAccountData(uid, job.email, job.deletedUid, job.accountName);
       await checkpoint("storage");
     }
     if (job.stage === "storage") {

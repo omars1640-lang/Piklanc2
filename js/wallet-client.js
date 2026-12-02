@@ -1,15 +1,23 @@
 import {
-  collection, doc, getDoc, getDocs, query, where
+  collection, doc, getDoc, orderBy, query, where
 } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-functions.js";
 import { ref as storageRef, uploadBytes } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-storage.js";
 import { db, functions, storage } from "./firebase.js";
+import { recordPager } from "./record-pager.js";
+import { appendUnique } from "./pagination-ui.js";
 
 const state = { user: null, deposits: [], wallet: {}, toast: () => {} };
 const $ = id => document.getElementById(id);
 const money = value => `${Number(value || 0).toLocaleString("en-US")} ل.س`;
 const toDate = value => value?.toDate?.() || (value ? new Date(value) : null);
 const statusLabels = { pending: "بانتظار المراجعة", approved: "تمت الموافقة", rejected: "مرفوض" };
+const loadDeposits = recordPager({
+  source: () => query(collection(db, "depositRequests"), where("userUid", "==", state.user.uid), orderBy("createdAt", "desc")),
+  anchor: () => $("depositHistory"), id: "depositHistoryLoadMore",
+  onPage: (items, reset) => { state.deposits = reset ? items : appendUnique(state.deposits, items); renderWallet(); },
+  onError: () => state.toast("تعذر تحميل سجل الشحن. حاول مجدداً.")
+});
 
 function showDepositModal(open) {
   $("depositModal")?.classList.toggle("open", open);
@@ -49,14 +57,9 @@ function renderWallet() {
 
 async function refreshWallet() {
   if (!state.user) return;
-  const [walletSnapshot, depositsSnapshot] = await Promise.all([
-    getDoc(doc(db, "wallets", state.user.uid)),
-    getDocs(query(collection(db, "depositRequests"), where("userUid", "==", state.user.uid)))
-  ]);
+  const walletSnapshot = await getDoc(doc(db, "wallets", state.user.uid));
   state.wallet = walletSnapshot.exists() ? walletSnapshot.data() : { available: 0, held: 0 };
-  state.deposits = depositsSnapshot.docs
-    .map(item => ({ id: item.id, ...item.data() }))
-    .sort((a, b) => (toDate(b.createdAt)?.getTime() || 0) - (toDate(a.createdAt)?.getTime() || 0));
+  await loadDeposits(true);
   renderWallet();
 }
 

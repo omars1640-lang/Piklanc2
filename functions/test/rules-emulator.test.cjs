@@ -78,6 +78,21 @@ test("Firestore and Storage enforce deletion fences without breaking ordinary fl
     denied(await commit("buyer123", "orders/order123", { status: "completed" }));
     denied(await api(`${root}/wallets/buyer123`, { uid: "staff123" }));
   });
+  await t.test("users.view staff cannot download identity-bearing user documents", async () => {
+    await seed("users/userviewer", { role: "admin", status: "active", adminRoleId: "user_viewer", adminAccessLevel: "staff" });
+    await seed("adminRoles/user_viewer", { active: true, permissions: ["users.view"] });
+    denied(await api(`${root}/users/seller123`, { uid: "userviewer" }));
+    allowed(await api(`${root}/users/seller123`, { uid: "admin123" }));
+  });
+  await t.test("registration settings cannot be bypassed through direct Firestore writes", async () => {
+    await seed("platformSettings/general", { registrationsEnabled: false, freelancerApplicationsEnabled: true });
+    const buyer = { name: "New Buyer", email: "newbuyer123@example.test", accountType: "buyer", status: "active" };
+    denied(await commit("newbuyer123", "users/newbuyer123", buyer, ["createdAt"]));
+    await seed("platformSettings/general", { registrationsEnabled: true, freelancerApplicationsEnabled: false });
+    denied(await commit("newfreelancer123", "users/newfreelancer123", { name: "New Freelancer", email: "newfreelancer123@example.test", accountType: "freelancer", status: "pending" }, ["createdAt"]));
+    allowed(await commit("newbuyer123", "users/newbuyer123", buyer, ["createdAt"]));
+    await seed("platformSettings/general", { registrationsEnabled: true, freelancerApplicationsEnabled: true });
+  });
   await t.test("active users can update their own ordinary profile", async () => {
     allowed(await commit("buyer123", "users/buyer123", { name: "Buyer Updated" }, [], ["name"]));
     await seed("users/buyer123", { name: "Buyer", status: "active", accountType: "buyer", email: "buyer123@example.test" });

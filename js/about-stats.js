@@ -34,16 +34,32 @@ async function loadAboutStats() {
       import("https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js"),
       import("./firebase.js")
     ]);
-    const { collection, doc, getDoc, getDocs, query, where } = firestoreModule;
+    const { collection, doc, getDoc, getDocs, getCountFromServer, query, where } = firestoreModule;
     const { db } = firebaseModule;
-    const [settingsSnapshot, servicesSnapshot] = await Promise.all([
+    const [settingsSnapshot, categoriesSnapshot] = await Promise.all([
       getDoc(doc(db, "platformSettings", "general")),
-      getDocs(query(collection(db, "services"), where("status", "==", "published")))
+      getDocs(collection(db, "serviceCategories"))
     ]);
     const feePercent = Number(settingsSnapshot.exists() ? settingsSnapshot.data().platformFeePercent : 20);
-    const services = servicesSnapshot.docs.map(item => item.data());
-    const categories = new Set(services.map(service => normalizeCategory(service.category)));
-    const categoryCount = categories.size || 0;
+    const values = new Set(Object.keys(categoryAliases));
+    categoriesSnapshot.docs.forEach(item => {
+      const category = item.data();
+      [category.name, category.label, category.slug].filter(Boolean).forEach(value => values.add(value));
+    });
+    const categories = new Map();
+    values.forEach(value => {
+      const key = normalizeCategory(value);
+      categories.set(key, [...(categories.get(key) || []), value]);
+    });
+    const available = await Promise.all([...categories.values()].map(async entries => {
+      for (let offset = 0; offset < entries.length; offset += 30) {
+        const count = await getCountFromServer(query(collection(db, "services"), where("status", "==", "published"),
+          where("category", "in", entries.slice(offset, offset + 30))));
+        if (count.data().count) return true;
+      }
+      return false;
+    }));
+    const categoryCount = available.filter(Boolean).length;
     const formattedFee = `${feePercent.toLocaleString("en-US")}%`;
     setText("aboutPlatformFee", formattedFee);
     setText("aboutStoryPlatformFee", formattedFee);

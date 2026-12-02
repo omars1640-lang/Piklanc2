@@ -43,6 +43,23 @@ test("financial functions use real emulator transactions under contention", asyn
   Object.entries(rows).forEach(([name, data]) => writer.set(helpers.db.doc(name), data));
   await writer.close();
   let orderId;
+  await t.test("concurrent legacy referral approvals award the fifth referral exactly once", async () => {
+    const approve = require("../lib/admin-users").reviewFreelancerApplication;
+    for (let index = 0; index < 3; index++) await helpers.db.doc(`referrals/prior_${index}`).set({ inviterUid: buyer, status: "approved" });
+    for (let index = 0; index < 2; index++) await helpers.db.doc(`users/newapplicant${index}`).set({ name: "Applicant", accountType: "freelancer", status: "pending", referredByUid: buyer });
+    await Promise.all([0, 1].map(index => approve.run(req(admin, { userId: `newapplicant${index}`, action: "approve" }))));
+    assert.equal((await helpers.db.doc(`referralCounters/${buyer}`).get()).data().approvedCount, 5);
+    assert.equal((await helpers.db.doc(`userBenefits/${buyer}_referral_1`).get()).data().referralMilestone, 5);
+  });
+  await t.test("safe admin summaries serialize timestamps and count actual completed orders", async () => {
+    await helpers.db.doc(`users/${seller}`).update({ createdAt: helpers.Timestamp.now(), idNumber: "private-test-identity" });
+    await helpers.db.doc("users/summarystaff").set({ role: "admin", status: "active", adminRoleId: "summaries", adminAccessLevel: "staff" });
+    await helpers.db.doc("adminRoles/summaries").set({ active: true, permissions: ["users.view", "ranks.manage"] });
+    const summary = await require("../lib/admin-data").getAdminUserSummaries.run(req("summarystaff", { userId: seller }));
+    assert(!("idNumber" in summary.users[0]));
+    assert.equal(typeof summary.users[0].createdAt, "string");
+    assert.equal(summary.users[0].completedServicesCount, 0);
+  });
   await t.test("concurrent same-intent purchases debit and create once", async () => {
     const requests = await Promise.all(Array.from({ length: 4 }, () => orders.createWalletOrder.run(req(buyer, { serviceId: "realservice123", operationId }))));
     assert.equal(new Set(requests.map(item => item.orderId)).size, 1); orderId = requests[0].orderId;

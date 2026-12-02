@@ -409,6 +409,23 @@
     } from "./js/piklance-access.js";
 
     const MAX_ID_IMAGE_SIZE = 5 * 1024 * 1024;
+    async function registrationAllowed(type) {
+      try {
+        const snapshot = await getDoc(doc(db, "platformSettings", "general"));
+        const settings = snapshot.exists() ? snapshot.data() : {};
+        if (settings.registrationsEnabled === false || (type === "freelancer" && settings.freelancerApplicationsEnabled === false)) {
+          alert(type === "freelancer" && settings.registrationsEnabled !== false
+            ? "استقبال طلبات المستقلين متوقف مؤقتاً. يرجى المحاولة لاحقاً."
+            : "تسجيل الحسابات الجديدة متوقف مؤقتاً. يرجى المحاولة لاحقاً.");
+          return false;
+        }
+        return true;
+      } catch (error) {
+        console.warn("Unable to check registration availability", error);
+        alert("تعذر التحقق من إتاحة التسجيل. يرجى المحاولة مجدداً.");
+        return false;
+      }
+    }
     const params = new URLSearchParams(location.search);
     const isResubmission = params.get("resubmit") === "1";
     let resubmissionUser = null;
@@ -598,6 +615,7 @@
     };
 
     window.registerBuyer = async function() {
+      if (!await registrationAllowed("buyer")) return;
       const name = document.getElementById("buyerName").value.trim();
       const email = normalizeEmail(document.getElementById("buyerEmail").value);
       const password = document.getElementById("buyerPassword").value;
@@ -755,6 +773,7 @@
         return;
       }
 
+      if (!await registrationAllowed("freelancer")) return;
       if (isResubmission) {
         if (!resubmissionUser || !resubmissionProfile) {
           alert("انتهت جلسة إعادة التقديم. سجل الدخول مجدداً.");

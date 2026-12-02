@@ -19,6 +19,7 @@ import {
 } from "./reviews.js";
 import { appendUnique, ensureLoadMoreButton, updateLoadMoreButton } from "./pagination-ui.js";
 import { initializeAccountDeletion } from "./account-deletion.js";
+import { recordPager } from "./record-pager.js";
 
 const specialtyLabels = { design: "تصميم", web: "برمجة وتطوير", writing: "كتابة وترجمة", marketing: "تسويق رقمي" };
 const serviceStatus = {
@@ -1118,6 +1119,13 @@ async function loadFreelancerPage(kind, reset = false) {
     const visibleDocs = snapshot.docs.slice(0, DASHBOARD_PAGE_SIZE);
     const additions = visibleDocs.map(item => ({ id: item.id, ...item.data() }));
     state[kind] = reset ? additions : appendUnique(state[kind], additions);
+    if (kind === "orders") {
+      const ids = additions.filter(order => order.status === "completed").map(order => order.id);
+      if (ids.length) {
+        const reviews = await getDocs(query(collection(db, "reviews"), where("reviewerUid", "==", state.user.uid), where("orderId", "in", ids)));
+        state.reviews = appendUnique(state.reviews, reviews.docs.map(item => ({ id: item.id, ...item.data() })));
+      }
+    }
     page.cursor = visibleDocs.at(-1) || null;
     page.hasMore = snapshot.docs.length > DASHBOARD_PAGE_SIZE;
     config.render();
@@ -1130,25 +1138,24 @@ async function loadFreelancerPage(kind, reset = false) {
   }
 }
 
+const portfolioPagers = [PORTFOLIO_COLLECTION, LEGACY_PORTFOLIO_COLLECTION].map(sourceCollection => recordPager({
+  source: () => query(collection(db, sourceCollection), where("ownerUid", "==", state.user.uid)),
+  anchor: () => $("portfolioDashboardGrid"), id: `${sourceCollection}LoadMore`,
+  label: sourceCollection === PORTFOLIO_COLLECTION ? "تحميل أعمال إضافية" : "تحميل أعمال سابقة",
+  onPage: async items => {
+    const additions = items.filter(item => item.published === true).map(item => ({ ...item, sourceCollection }));
+    state.portfolio = sortNewest(appendUnique(state.portfolio, additions), "createdAt");
+    await hydratePortfolioImages();
+    renderPortfolio();
+  },
+  onError: () => showToast("تعذر تحميل بعض الأعمال. يمكنك إعادة المحاولة.")
+}));
+
 async function loadWorkspace() {
-  const uid = state.user.uid;
-  const [reviewsSnapshot, categoriesSnapshot, portfolioSnapshot, legacyPortfolioSnapshot] = await Promise.all([
-    getDocs(query(collection(db, "reviews"), where("reviewerUid", "==", uid))).catch(() => ({ docs: [] })),
-    getDocs(query(collection(db, "serviceCategories"), where("active", "==", true))),
-    getDocs(query(collection(db, PORTFOLIO_COLLECTION), where("ownerUid", "==", uid))),
-    getDocs(query(collection(db, LEGACY_PORTFOLIO_COLLECTION), where("ownerUid", "==", uid))).catch(() => ({ docs: [] }))
-  ]);
-  state.reviews = sortNewest(reviewsSnapshot.docs.map(item => ({ id: item.id, ...item.data() })), "createdAt");
+  const categoriesSnapshot = await getDocs(query(collection(db, "serviceCategories"), where("active", "==", true)));
   state.categories = categoriesSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
-  const portfolioItems = [
-    ...portfolioSnapshot.docs.map(item => ({ id: item.id, sourceCollection: PORTFOLIO_COLLECTION, ...item.data() })),
-    ...legacyPortfolioSnapshot.docs.map(item => ({ id: item.id, sourceCollection: LEGACY_PORTFOLIO_COLLECTION, ...item.data() }))
-  ];
-  state.portfolio = sortNewest(
-    portfolioItems.filter(item => item.published === true),
-    "createdAt"
-  );
-  await hydratePortfolioImages();
+  state.portfolio = [];
+  await Promise.all(portfolioPagers.map(load => load(true)));
   await Promise.all([
     loadFreelancerPage("services", true),
     loadFreelancerPage("orders", true),

@@ -29,6 +29,15 @@ exports.reviewFreelancerApplication = onCall({ region: REGION, enforceAppCheck: 
     const [inviter, inviterDeletion] = user.referredByUid ? await Promise.all([
       transaction.get(db.doc(`users/${user.referredByUid}`)), transaction.get(db.doc(`accountDeletionJobs/${user.referredByUid}`))
     ]) : [null, null];
+    const rewardCounter = user.referredByUid ? db.doc(`referralCounters/${user.referredByUid}`) : null;
+    let approvedCount = 0;
+    if (action === "approve" && inviter?.exists && !inviterDeletion.exists) {
+      const counter = await transaction.get(rewardCounter);
+      // The shared counter serializes approvals; aggregate only bootstraps legacy referrals.
+      const previous = counter.exists ? counter.data().approvedCount : (await db.collection("referrals")
+        .where("inviterUid", "==", user.referredByUid).where("status", "==", "approved").count().get()).data().count;
+      approvedCount = Number(previous || 0) + 1;
+    }
     const batch = transaction;
     const auditReference = db.collection("adminAuditLogs").doc();
     if (action === "approve") {
@@ -46,11 +55,7 @@ exports.reviewFreelancerApplication = onCall({ region: REGION, enforceAppCheck: 
         updatedAt: FieldValue.serverTimestamp(), createdAt: user.referralCodeCreatedAt || FieldValue.serverTimestamp()
       }, { merge: true });
       if (inviter?.exists && !inviterDeletion.exists) {
-        const previous = await db.collection("referrals")
-          .where("inviterUid", "==", user.referredByUid)
-          .where("status", "==", "approved")
-          .count().get();
-        const approvedCount = Number(previous.data().count || 0) + 1;
+        batch.set(rewardCounter, { approvedCount, updatedAt: FieldValue.serverTimestamp() });
         batch.set(db.doc(`referrals/${user.referralCodeUsed || "manual"}_${userId}`), {
           inviterUid: user.referredByUid, invitedUid: userId, invitedEmail: user.email || "",
           invitedName: user.name || "", invitedAccountType: user.accountType, status: "approved",
