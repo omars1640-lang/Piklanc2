@@ -161,9 +161,13 @@ function queryParts(includePaging = true, page = state.page) {
   return constraints;
 }
 
+let pendingPage = null;
 async function loadPage(page = 1) {
-  if (state.loading || page < 1 || (page > 1 && !state.cursors[page - 1])) return;
+  if (page < 1) return;
+  if (state.loading) { pendingPage = page; return; }
+  if (page > 1 && !state.cursors[page - 1]) return;
   state.loading = true;
+  const filterKey = JSON.stringify([state.search, state.category]);
   const preserveServerContent = grid.dataset.serverRendered === "true";
   let loaded = false;
   if (!preserveServerContent) grid.innerHTML = '<div class="blog-state">جاري تحميل المقالات...</div>';
@@ -172,6 +176,7 @@ async function loadPage(page = 1) {
       getDocs(query(collection(db, "articles"), ...queryParts(true, page))),
       getCountFromServer(query(collection(db, "articles"), ...queryParts(false, page)))
     ]);
+    if (filterKey !== JSON.stringify([state.search, state.category])) return;
     const visible = snapshot.docs.slice(0, PAGE_SIZE);
     state.articles = visible.map(item => ({ id: item.id, ...item.data() }));
     state.page = page;
@@ -187,6 +192,13 @@ async function loadPage(page = 1) {
     }
   } finally {
     state.loading = false;
+    if (filterKey !== JSON.stringify([state.search, state.category])) pendingPage = 1;
+    if (pendingPage !== null) {
+      const nextPage = pendingPage;
+      pendingPage = null;
+      void loadPage(nextPage);
+      return;
+    }
     if (loaded || !preserveServerContent) {
       grid.dataset.serverRendered = "false";
       render();

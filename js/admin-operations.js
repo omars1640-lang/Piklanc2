@@ -709,19 +709,7 @@ async function saveTicket(event) {
   }
   batch.set(doc(collection(db, "adminAuditLogs")), auditData(reply ? "reply_ticket" : "update_ticket", ticket, `${status}${reply ? `: ${reply.slice(0, 300)}` : ""}`));
   await batch.commit();
-  if (reply && ticket.requesterEmail) {
-    await sendOfficialEmail({
-      purpose: "support_reply",
-      to: ticket.requesterEmail,
-      subject: `رد على تذكرتك: ${ticket.subject || "دعم PikLance"}`,
-      message: `مرحباً ${ticket.requesterName || ""}\n\n${reply}\n\nحالة التذكرة: ${ticketLabels[status] || status}\nرقم التذكرة: #${ticket.id.slice(0, 8)}\n\nفريق دعم PikLance`,
-      actionUrl: "https://piklance.com/support.html",
-      actionLabel: "فتح مركز الدعم"
-    }).catch(error => {
-      console.warn("Unable to send support reply email", error);
-      toast("تم حفظ الرد، لكن تعذر إرسال البريد الرسمي حالياً.");
-    });
-  }
+  // The support-reply trigger is the single producer of this email, including guest tickets.
   closeTicket();
   toast("تم حفظ التحديث وإشعار المستخدم.");
   await loadOperations();

@@ -118,7 +118,7 @@ function renderPagination(totalItems) {
     pagination.replaceChildren();
     return;
   }
-  state.currentPage = Math.min(Math.max(1, state.currentPage), pageCount);
+  state.currentPage = Math.min(Math.max(1, state.currentPage), Math.max(1, pageCount));
   const buttons = [pageButton("‹", state.currentPage - 1, { disabled: state.currentPage === 1, label: "الصفحة السابقة" })];
   for (let page = 1; page <= pageCount; page += 1) {
     buttons.push(pageButton(String(page), page, { active: page === state.currentPage }));
@@ -147,7 +147,7 @@ function render(items) {
     renderPagination(0);
     return;
   }
-  state.currentPage = Math.min(state.currentPage, Math.ceil(items.length / PAGE_SIZE));
+  state.currentPage = Math.max(1, Math.min(state.currentPage, Math.ceil(items.length / PAGE_SIZE)));
   const start = (state.currentPage - 1) * PAGE_SIZE;
   container.replaceChildren(...items.slice(start, start + PAGE_SIZE).map(serviceCard));
   renderPagination(items.length);

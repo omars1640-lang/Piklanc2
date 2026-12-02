@@ -1,6 +1,6 @@
 import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-auth.js";
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, query,
+  collection, deleteDoc, doc, getDoc, getDocs, query, limit,
   serverTimestamp, setDoc, where
 } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import { getDownloadURL, ref } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-storage.js";
@@ -267,7 +267,7 @@ async function loadService() {
     sellerUid = service.ownerUid;
     const [profileSnapshot, relatedSnapshot, reviewsSnapshot] = await Promise.all([
       getDoc(doc(db, "publicProfiles", sellerUid)),
-      getDocs(query(collection(db, "services"), where("status", "==", "published"))),
+      getDocs(query(collection(db, "services"), where("status", "==", "published"), where("category", "==", service.category || ""), limit(4))),
       getDocs(query(collection(db, "reviews"), where("serviceId", "==", serviceId), where("status", "==", "published"))).catch(() => ({ docs: [] }))
     ]);
     sellerProfile = profileSnapshot.exists() ? profileSnapshot.data() : null;
