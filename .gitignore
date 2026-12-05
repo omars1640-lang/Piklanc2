@@ -1,4 +1,5 @@
 .firebase/
+.article-seo-preview/
 functions/node_modules/
 functions/public-pages/
 functions/.env*

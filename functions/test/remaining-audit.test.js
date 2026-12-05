@@ -192,7 +192,9 @@ test("a filter changed during loading is rerun and cannot render stale blog resu
     query: (...args) => args, collection: () => ({}), db: {}, queryParts: () => [],
     getDocs: () => new Promise(resolve => pending.push(resolve)),
     getCountFromServer: async () => ({ data: () => ({ count: 1 }) }),
-    render: () => rendered.push(state.articles[0]?.id), console });
+    render: () => rendered.push(state.articles[0]?.id), console, URL,
+    location: { href: "https://piklance.com/blog.html", origin: "https://piklance.com" },
+    history: { replaceState() {} }, document: { querySelector: () => null } });
   vm.runInContext(code, context);
   const first = context.loadPage(1);
   state.search = "new";
@@ -202,4 +204,64 @@ test("a filter changed during loading is rerun and cannot render stale blog resu
   pending.shift()({ docs: [{ id: "new", data: () => ({}) }] });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(rendered, ["new"]);
+});
+
+test("client blog canonical stays on the production domain and filters reset numbered URLs", () => {
+  const source = read("blog-content.js");
+  const code = source.slice(source.indexOf("function syncPageUrl"), source.indexOf("async function loadPage"));
+  const canonical = {};
+  const urls = [];
+  const state = { search: "", category: "الكل" };
+  const context = vm.createContext({ state, URL,
+    location: { href: "https://preview.example/blog.html?page=2", origin: "https://preview.example" },
+    history: { replaceState: (_state, _title, url) => urls.push(String(url)) },
+    document: { querySelector: () => canonical } });
+  vm.runInContext(code, context);
+  context.syncPageUrl(2);
+  assert.equal(canonical.href, "https://piklance.com/blog.html?page=2");
+  state.search = "تصميم";
+  context.syncPageUrl(1);
+  assert.equal(canonical.href, "https://piklance.com/blog.html");
+  assert.equal(urls.at(-1), "https://preview.example/blog.html");
+});
+
+test("deep-linked server blog pages are not replaced with page one during client startup", async () => {
+  const source = read("blog-content.js");
+  const code = source.slice(source.indexOf("const serverPage ="));
+  const calls = [];
+  const state = {};
+  const evaluate = new (Object.getPrototypeOf(async function () {}).constructor)("state", "grid", "loadPage", "PAGE_SIZE", code);
+  const run = (state, grid, loadPage) => evaluate(state, grid, loadPage, 9);
+  await run(state, { dataset: { serverRendered: "true", page: "2", total: "15" } }, page => calls.push(page));
+  assert.equal(state.page, 2);
+  assert.equal(state.total, 15);
+  assert.equal(state.hasMore, false);
+  assert.deepEqual(calls, []);
+  await run({}, { dataset: {} }, page => calls.push(page));
+  assert.deepEqual(calls, [1]);
+});
+
+test("blog client pagination keeps native links and filtered cursor buttons", () => {
+  const source = read("blog-content.js");
+  const code = source.slice(source.indexOf("function renderPagination()"), source.indexOf("function render()"));
+  const make = tag => ({ tagName: tag.toUpperCase(), listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler; } });
+  const nodes = [];
+  const state = { total: 15, page: 1, search: "", category: "الكل", loading: false, hasMore: true, cursors: [null] };
+  const loaded = [];
+  const context = vm.createContext({ state, PAGE_SIZE: 9, document: { createElement: make }, pagination: { replaceChildren: (...children) => nodes.splice(0, nodes.length, ...children) }, loadPage: page => loaded.push(page) });
+  vm.runInContext(code, context);
+  context.renderPagination();
+  assert.equal(nodes[2].tagName, "A");
+  assert.equal(nodes[2].href, "blog.html?page=2");
+  let prevented = false;
+  const event = { button: 0, preventDefault() { prevented = true; } };
+  nodes[2].listeners.click(event);
+  assert.equal(prevented, false, "Without a cursor, retain native navigation");
+  state.cursors[1] = { id: "cursor" };
+  nodes[2].listeners.click(event);
+  assert.equal(prevented, true);
+  assert.deepEqual(loaded, [2]);
+  state.search = "تصميم";
+  context.renderPagination();
+  assert.equal(nodes[2].tagName, "BUTTON");
 });

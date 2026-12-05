@@ -27,6 +27,7 @@ const database = { collection(name) {
     },
     orderBy(field, direction) { structuredQuery.orderBy = [{ field: { fieldPath: field }, direction: direction === "desc" ? "DESCENDING" : "ASCENDING" }]; return q; },
     limit(value) { if (value > 12) throw new Error("Preview limit exceeded"); structuredQuery.limit = value; return q; },
+    offset(value) { if (!Number.isSafeInteger(value) || value < 0) throw new Error("Invalid preview offset"); structuredQuery.offset = value; return q; },
     select(...fields) { structuredQuery.select = { fields: fields.map(fieldPath => ({ fieldPath })) }; return q; },
     count() { return { get: () => run(true) }; },
     get: () => run(false)
