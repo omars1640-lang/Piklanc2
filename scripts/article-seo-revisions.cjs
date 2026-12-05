@@ -179,7 +179,7 @@ async function apply(file) {
     writes.push({ update: { name: `${ROOT}/articles/${revision.id}/revisions/seo_${operationId.slice(0, 24)}`, fields: { body: encode(source.body), title: encode(source.metadata.title), source: encode("seo_20261205_before_update"), status: encode("published") } }, currentDocument: { exists: false }, updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }] });
   }
   writes.push({ update: { name: marker, fields: { type: encode("article_seo_revision"), articleIds: encode(plan.articles.map(a => a.id)) } }, currentDocument: { exists: false }, updateTransforms: [{ fieldPath: "createdAt", setToServerValue: "REQUEST_TIME" }] });
-  await client.post(`${ROOT}:commit`, { body: { writes } });
+  await client.post(`${ROOT}:commit`, { writes });
   console.log(`Applied ${plan.articles.length} reviewed revisions atomically; original bodies backed up in revisions`);
 }
 if (require.main === module) {
