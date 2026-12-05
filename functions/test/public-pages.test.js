@@ -31,18 +31,19 @@ function database(overrides = {}, failurePath = "") {
   const calls = [];
   return { calls, collection(name) {
     const filters = [];
-    let max = Infinity;
+    let max = Infinity, offset = 0;
     const q = {
       where(field, op, value) { assert.equal(op, "=="); filters.push([field, value]); return q; },
       orderBy(field, direction) { assert.equal(field, "publishedAt"); assert.equal(direction, "desc"); return q; },
       limit(value) { assert.ok(value <= 12); max = value; return q; },
+      offset(value) { assert.ok(Number.isSafeInteger(value) && value >= 0); offset = value; return q; },
       select(...fields) { assert.ok(!fields.includes("body")); return q; },
       count() { return { get: async () => ({ data: () => ({ count: matching().length }) }) }; },
       async get() {
         calls.push(`query:${name}:${max}`);
         if (failurePath === `query:${name}`) throw new Error("QUERY FAILURE");
         assert.ok(Number.isFinite(max), "Public list queries must always be bounded");
-        return { docs: matching().slice(0, max).map(([key, row]) => ({ id: key.split("/")[1], data: () => row })) };
+        return { docs: matching().slice(offset, offset + max).map(([key, row]) => ({ id: key.split("/")[1], data: () => row })) };
       }
     };
     function matching() {
@@ -93,8 +94,43 @@ test("published article contains the complete visible body, real title, cover an
   assert.match(result.body, /<h2>البداية<\/h2>[\s\S]*<li>مثال أول<\/li>/);
   assert.match(result.body, /<img id="articleCoverImage" src="https:\/\/example.com\/cover.jpg" alt="معرض أعمال للمبتدئين"/);
   assert.match(result.body, /"@type":"Article"/);
+  assert.match(result.body, /"@type":"BreadcrumbList"/);
   assert.match(result.body, /href="https:\/\/piklance.com\/article.html\?id=article"/);
   assert.doesNotMatch(result.body, /SECRET|never-output@example/);
+});
+
+test("numbered blog pages render different bounded cards, crawlable navigation and self canonicals", async () => {
+  const rows = Object.fromEntries(Array.from({ length: 15 }, (_, i) => [`articles/post${i}`, {
+    ...article, title: `عنوان ${i}`, publishedAt: new Date(Date.UTC(2026, 10, 30 - i)), featured: i === 0
+  }]));
+  const render = handler(database({ ...rows, "articles/article": null }));
+  const first = await request(render, "/blog.html");
+  const second = await request(render, "/blog.html?page=2&utm_source=test");
+  assert.equal(second.code, 200);
+  assert.match(first.body, /href="\/blog.html\?page=2" rel="next"/);
+  assert.match(second.body, /href="\/blog.html" rel="prev"/);
+  assert.doesNotMatch(second.body, /rel="next"/);
+  assert.match(second.body, /<link rel="canonical" href="https:\/\/piklance.com\/blog.html\?page=2">/);
+  assert.match(second.body, /الصفحة 2/);
+  assert.match(second.body, /data-server-rendered="true" data-page="2" data-total="15"/);
+  assert.equal((second.body.match(/class="article-card"/g) || []).length, 6);
+  assert.match(second.body, /عنوان 9/);
+  assert.doesNotMatch(second.body, /عنوان 0|عنوان 8/);
+  assert.match(second.body, /"@type":"BreadcrumbList"/);
+});
+
+test("invalid and nonexistent blog pages do not run offset list queries or hydrate page one", async () => {
+  for (const value of ["0", "-1", "1.5", "abc", "999999999999999999999", "999", "2&page=2"]) {
+    const db = database();
+    const result = await request(handler(db), `/blog.html?page=${value}`);
+    assert.equal(result.code, 404, value);
+    assert.equal(result.headers["X-Robots-Tag"], "noindex, follow");
+    assert.doesNotMatch(result.body, /src="js\/blog-content.js"/);
+    assert(!db.calls.some(key => key.startsWith("query:")), value);
+  }
+  const empty = await request(handler(database({ "articles/article": null })), "/blog.html");
+  assert.equal(empty.code, 200);
+  assert.match(empty.body, /لا توجد مقالات منشورة حالياً/);
 });
 
 test("published service renders its real content in the existing DOM without changing purchase hooks", async () => {

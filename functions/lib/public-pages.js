@@ -62,7 +62,9 @@ function metadata(html, { title, description, canonical, image, type = "website"
   if (noindex) tags.push('<meta name="robots" content="noindex, follow">');
   if (structured) {
     // Escaping '<' also prevents stored content from terminating the JSON script element.
-    tags.push(`<script type="application/ld+json">${JSON.stringify(structured).replace(/</g, "\\u003c")}</script>`);
+    for (const schema of Array.isArray(structured) ? structured : [structured]) {
+      tags.push(`<script type="application/ld+json">${JSON.stringify(schema).replace(/</g, "\\u003c")}</script>`);
+    }
   }
   return html.replace(/<\/head>/i, `${tags.join("\n")}\n</head>`);
 }
@@ -114,15 +116,32 @@ function blogCard(article) {
   return `<article class="article-card"><a href="${href}"><div class="article-cover">${coverImage(article)}</div><div class="article-card-copy"><span class="article-category">${escapeHtml(text(article.category, 100) || "عام")}</span><h3>${escapeHtml(text(article.title, 300))}</h3><p>${escapeHtml(text(article.excerpt, 2000))}</p><small>${date ? new Date(date).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" }) : "حديثاً"}</small><div class="article-stats"><span>◷ ${Number(article.readingMinutes) || 2} دقائق</span><span>♡ ${Number(article.likesCount || 0).toLocaleString("en-US")}</span><span>◌ ${Number(article.commentsCount || 0).toLocaleString("en-US")}</span><span>شاهد ${Number(article.views || 0).toLocaleString("en-US")}</span></div></div></a></article>`;
 }
 
-function renderBlog(html, articles, featured, count, canonical) {
+function breadcrumbs(items) {
+  return { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: items.map(([name, item], index) => ({
+    "@type": "ListItem", position: index + 1, name, item
+  })) };
+}
+
+function renderBlog(html, articles, featured, count, canonical, page = 1) {
   html = element(html, "articlesGrid", articles.length ? articles.map(blogCard).join("") : '<div class="blog-state">لا توجد مقالات منشورة حالياً.</div>');
-  html = openingTag(html, "articlesGrid", tag => tag.replace(/>$/, ' data-server-rendered="true">'));
+  html = openingTag(html, "articlesGrid", tag => tag.replace(/>$/, ` data-server-rendered="true" data-page="${page}" data-total="${count}">`));
   html = element(html, "articlesResultCount", `${Number(count).toLocaleString("en-US")} مقال`);
   if (featured) {
     html = element(html, "featuredArticle", `<div class="featured-cover">${coverImage(featured, true)}</div><div class="featured-copy"><span class="article-category">مقال مميز · ${escapeHtml(text(featured.category, 100) || "عام")}</span><h2>${escapeHtml(text(featured.title, 300))}</h2><p>${escapeHtml(text(featured.excerpt, 2000))}</p><a class="article-open" href="/article.html?id=${encodeURIComponent(featured.id)}">قراءة المقال ←</a></div>`);
     html = openingTag(html, "featuredArticle", tag => tag.replace(/\s+hidden\b/, ""));
   }
-  return metadata(html, { title: "مقالات ونصائح العمل الحر | PikLance", description: PAGE_DESCRIPTIONS["/blog.html"], canonical, image: `${ORIGIN}/assets/brand/logo-light.svg` });
+  const pages = Math.max(1, Math.ceil(count / 9));
+  const pageUrl = number => number === 1 ? "/blog.html" : `/blog.html?page=${number}`;
+  html = element(html, "blogPagination", pages > 1 ? [
+    page > 1 ? `<a href="${pageUrl(page - 1)}" rel="prev">السابق</a>` : '<span class="blog-page-disabled">السابق</span>',
+    `<span class="blog-page-current" aria-current="page">صفحة ${page} من ${pages}</span>`,
+    page < pages ? `<a href="${pageUrl(page + 1)}" rel="next">التالي</a>` : '<span class="blog-page-disabled">التالي</span>'
+  ].join("") : "");
+  return metadata(html, {
+    title: `مقالات ونصائح العمل الحر${page > 1 ? ` — الصفحة ${page}` : ""} | PikLance`,
+    description: PAGE_DESCRIPTIONS["/blog.html"], canonical, image: `${ORIGIN}/assets/brand/logo-light.svg`,
+    structured: breadcrumbs([["الرئيسية", ORIGIN + "/"], ["المدونة", ORIGIN + "/blog.html"], ...(page > 1 ? [[`الصفحة ${page}`, canonical]] : [])])
+  });
 }
 
 function renderRelated(html, candidates, current) {
@@ -159,7 +178,8 @@ function renderArticle(html, article, canonical) {
     author: { "@type": /^(?:فريق\s+)?PikLance$/i.test(text(article.authorName, 200) || "PikLance") ? "Organization" : "Person", name: text(article.authorName, 200) || "فريق PikLance" },
     publisher: { "@type": "Organization", name: "PikLance", url: ORIGIN }
   };
-  return metadata(html, { title: text(article.seoTitle, 160).trim() || `${title} | PikLance`, description, canonical, image, type: "article", structured });
+  return metadata(html, { title: text(article.seoTitle, 160).trim() || `${title} | PikLance`, description, canonical, image, type: "article",
+    structured: [structured, breadcrumbs([["الرئيسية", ORIGIN + "/"], ["المدونة", ORIGIN + "/blog.html"], [title, canonical]])] });
 }
 
 function revisionsLabel(value) {
@@ -235,7 +255,10 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
     const dynamic = route === "/article.html" || route === "/service-details.html";
     const ids = url.searchParams.getAll("id");
     const id = ids.length === 1 && /^[A-Za-z0-9_-]{1,128}$/.test(ids[0]) ? ids[0] : "";
-    const canonical = `${ORIGIN}${route}${dynamic && id ? `?id=${encodeURIComponent(id)}` : ""}`;
+    const pageValues = url.searchParams.getAll("page");
+    const page = pageValues.length ? Number(pageValues[0]) : 1;
+    const validPage = pageValues.length <= 1 && (!pageValues.length || /^[1-9]\d*$/.test(pageValues[0])) && Number.isSafeInteger(page);
+    const canonical = `${ORIGIN}${route}${dynamic && id ? `?id=${encodeURIComponent(id)}` : route === "/blog.html" && validPage && page > 1 ? `?page=${page}` : ""}`;
     let html;
     const send = (code, body) => response.status(code).send(request.method === "HEAD" ? "" : body);
     const deadline = Date.now() + timeoutMs;
@@ -269,13 +292,23 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
         return send(503, metadata(html, { title: "PikLance", description: "المنصة غير متاحة للعموم حالياً.", canonical, noindex: true }));
       }
       if (route === "/blog.html") {
-        const [articles, featured, count] = await Promise.all([
-          recentArticles(9),
-          read(() => publishedArticles().where("featured", "==", true).limit(1).select(...articleFields).get()),
-          read(() => publishedArticles().count().get())
+        const count = await read(() => publishedArticles().count().get());
+        const total = count.data().count;
+        if (!validPage || page > Math.max(1, Math.ceil(total / 9))) {
+          response.set("X-Robots-Tag", "noindex, follow");
+          html = element(html, "articlesGrid", '<div class="blog-state">صفحة المقالات غير موجودة. <a href="/blog.html">العودة للمدونة</a></div>');
+          html = html.replace(/<script\b[^>]*src="js\/blog-content\.js"[^>]*><\/script>/, "");
+          return send(404, metadata(html, { title: "صفحة المقالات غير موجودة | PikLance", description: "رقم الصفحة غير متاح.", canonical, noindex: true }));
+        }
+        // shortcut: deep direct page links bill skipped rows; use shared cursors if the blog reaches thousands of posts.
+        const source = publishedArticles().orderBy("publishedAt", "desc");
+        const [snapshot, featured] = await Promise.all([
+          read(() => (page > 1 ? source.offset((page - 1) * 9) : source).limit(9).select(...articleFields).get()),
+          page === 1 ? read(() => publishedArticles().where("featured", "==", true).limit(1).select(...articleFields).get()) : { docs: [] }
         ]);
+        const articles = snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
         const featuredArticle = featured.docs[0];
-        return send(200, renderBlog(html, articles, featuredArticle ? { id: featuredArticle.id, ...featuredArticle.data() } : articles[0], count.data().count, canonical));
+        return send(200, renderBlog(html, articles, page === 1 ? (featuredArticle ? { id: featuredArticle.id, ...featuredArticle.data() } : articles[0]) : null, total, canonical, page));
       }
       if (!dynamic) {
         const title = html.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "PikLance";

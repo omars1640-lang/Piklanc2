@@ -45,7 +45,7 @@ function statsNode(article) {
 }
 
 function renderFeatured(article) {
-  if (!article || state.search || state.category !== "الكل") {
+  if (!article || state.page !== 1 || state.search || state.category !== "الكل") {
     featured.hidden = true;
     featured.replaceChildren();
     return;
@@ -97,19 +97,32 @@ function renderPagination() {
     pagination.replaceChildren();
     return;
   }
-  const previous = document.createElement("button");
-  previous.type = "button";
-  previous.textContent = "السابق";
-  previous.disabled = state.page === 1 || state.loading;
-  previous.addEventListener("click", () => loadPage(state.page - 1));
+  const control = (label, page, disabled, rel) => {
+    const unfiltered = !state.search && state.category === "الكل";
+    const node = document.createElement(unfiltered ? (disabled ? "span" : "a") : "button");
+    node.textContent = label;
+    if (unfiltered && disabled) node.className = "blog-page-disabled";
+    if (node.tagName === "BUTTON") { node.type = "button"; node.disabled = disabled || state.loading; }
+    if (node.tagName === "A") {
+      node.href = page === 1 ? "blog.html" : `blog.html?page=${page}`;
+      node.rel = rel;
+    }
+    if (!disabled) node.addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || event.button > 0) return;
+      if (state.loading) { event.preventDefault(); return; }
+      // Keep native links for direct SSR pages; enhance only when a client cursor is available.
+      if (!unfiltered || page === 1 || state.cursors[page - 1]) {
+        event.preventDefault();
+        void loadPage(page);
+      }
+    });
+    return node;
+  };
+  const previous = control("السابق", state.page - 1, state.page === 1, "prev");
   const current = document.createElement("span");
   current.className = "blog-page-current";
   current.textContent = `صفحة ${state.page.toLocaleString("en-US")} من ${Math.max(1, Math.ceil(state.total / PAGE_SIZE)).toLocaleString("en-US")}`;
-  const next = document.createElement("button");
-  next.type = "button";
-  next.textContent = "التالي";
-  next.disabled = !state.hasMore || state.loading;
-  next.addEventListener("click", () => loadPage(state.page + 1));
+  const next = control("التالي", state.page + 1, !state.hasMore, "next");
   pagination.replaceChildren(previous, current, next);
 }
 
@@ -162,6 +175,15 @@ function queryParts(includePaging = true, page = state.page) {
 }
 
 let pendingPage = null;
+function syncPageUrl(page) {
+  const url = new URL(location.href);
+  if (page > 1 && !state.search && state.category === "الكل") url.searchParams.set("page", String(page));
+  else url.searchParams.delete("page");
+  history.replaceState(null, "", url);
+  const canonical = document.querySelector('link[rel="canonical"]');
+  if (canonical) canonical.href = `https://piklance.com/blog.html${page > 1 && !state.search && state.category === "الكل" ? `?page=${page}` : ""}`;
+  document.title = `مقالات ونصائح العمل الحر${page > 1 ? ` — الصفحة ${page}` : ""} | PikLance`;
+}
 async function loadPage(page = 1) {
   if (page < 1) return;
   if (state.loading) { pendingPage = page; return; }
@@ -183,6 +205,7 @@ async function loadPage(page = 1) {
     state.total = countSnapshot.data().count;
     state.hasMore = snapshot.docs.length > PAGE_SIZE;
     if (state.hasMore && visible.length) state.cursors[page] = visible.at(-1);
+    syncPageUrl(page);
     loaded = true;
   } catch (error) {
     console.error("Unable to load articles", error);
@@ -227,4 +250,10 @@ try {
 }
 
 renderCategories();
-await loadPage(1);
+const serverPage = Number(grid.dataset.page || 1);
+if (grid.dataset.serverRendered === "true" && serverPage > 1) {
+  // Do not overwrite a deep-linked server page with page one during hydration.
+  state.page = serverPage;
+  state.total = Number(grid.dataset.total || 0);
+  state.hasMore = serverPage < Math.ceil(state.total / PAGE_SIZE);
+} else await loadPage(1);
