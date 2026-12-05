@@ -46,6 +46,21 @@ test("local article previews and backups cannot be included in Hosting uploads",
   assert(config.hosting.ignore.includes(".article-seo-preview/**"));
 });
 
+test("article revision commit sends writes as the top-level API payload", async () => {
+  const source = require("node:fs").readFileSync(require.resolve("../../scripts/article-seo-revisions.cjs"), "utf8");
+  const call = source.match(/await client\.post\([^;]+;/)?.[0];
+  assert(call);
+  const writes = [{ update: { name: "test" } }];
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  let sent = false;
+  await new AsyncFunction("client", "ROOT", "writes", call)({ post: async (url, payload) => {
+    assert.equal(url, "projects/test/databases/(default)/documents:commit");
+    assert.deepEqual(payload, { writes });
+    sent = true;
+  } }, "projects/test/databases/(default)/documents", writes);
+  assert(sent);
+});
+
 test("slugify keeps Arabic and produces stable slugs", () => {
   assert.equal(_test.slugify("  دليل العمل الحر  "), "دليل-العمل-الحر");
   assert.equal(_test.slugify("PikLance Guide!"), "piklance-guide");
