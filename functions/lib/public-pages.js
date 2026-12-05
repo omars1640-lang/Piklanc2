@@ -297,7 +297,7 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
         if (!validPage || page > Math.max(1, Math.ceil(total / 9))) {
           response.set("X-Robots-Tag", "noindex, follow");
           html = element(html, "articlesGrid", '<div class="blog-state">صفحة المقالات غير موجودة. <a href="/blog.html">العودة للمدونة</a></div>');
-          html = html.replace(/<script\b[^>]*src="js\/blog-content\.js"[^>]*><\/script>/, "");
+          html = html.replace('<script type="module" src="js/blog-content.js"></script>', '<!-- No blog hydration on a missing page. -->');
           return send(404, metadata(html, { title: "صفحة المقالات غير موجودة | PikLance", description: "رقم الصفحة غير متاح.", canonical, noindex: true }));
         }
         // shortcut: deep direct page links bill skipped rows; use shared cursors if the blog reaches thousands of posts.
