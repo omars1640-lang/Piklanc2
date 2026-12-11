@@ -14,7 +14,7 @@
   "dependencies": {
     "firebase-admin": "^13.4.0",
     "firebase-functions": "^6.4.0",
-    "nodemailer": "^10.6.1"
+    "nodemailer": "^10.6.4"
   },
   "overrides": {
     "fast-xml-parser": "5.12.1",
