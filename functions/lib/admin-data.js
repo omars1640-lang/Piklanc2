@@ -1,5 +1,48 @@
 const { onCall } = require("firebase-functions/v2/https");
-const { REGION, HttpsError, cleanText, db, requireAdmin } = require("./helpers");
+const { REGION, HttpsError, cleanText, db, requireAdmin, storageBucket } = require("./helpers");
+
+exports.getAdminIdentityImage = onCall({ region: REGION, enforceAppCheck: process.env.ENFORCE_APP_CHECK === "true" }, async request => {
+  await requireAdmin(request, "verifications.view");
+  const userId = cleanText(request.data?.userId, 128);
+  const side = request.data?.side;
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(userId) || !["front", "back"].includes(side)) {
+    throw new HttpsError("invalid-argument", "بيانات مرفق الهوية غير صالحة.");
+  }
+  const [snapshot, deletion] = await Promise.all([
+    db.doc(`users/${userId}`).get(), db.doc(`accountDeletionJobs/${userId}`).get()
+  ]);
+  const user = snapshot.data();
+  if (!snapshot.exists || deletion.exists || user.status === "deleting" || user.accountType !== "freelancer") {
+    throw new HttpsError("not-found", "مرفق الهوية غير متاح.");
+  }
+  const path = user[side === "front" ? "idFrontPath" : "idBackPath"];
+  if (!path) throw new HttpsError("not-found", "لم تُرفع صورة الهوية أو أزيلت من الطلب.");
+  if (path !== `identity/${userId}/${side}`) {
+    throw new HttpsError("failed-precondition", "مسار مرفق الهوية لا يطابق الحساب.");
+  }
+  try {
+    const [metadata] = await storageBucket().file(path).getMetadata();
+    const maximum = 5 * 1024 * 1024;
+    const size = Number(metadata.size);
+    const contentType = metadata.contentType;
+    if (!Number.isSafeInteger(size) || size < 1 || size > maximum || !["image/jpeg", "image/png", "image/webp"].includes(contentType)) {
+      throw new HttpsError("failed-precondition", "نوع مرفق الهوية أو حجمه غير مدعوم.");
+    }
+    // Authenticated, bounded delivery; no public URL or new download token is created.
+    const [bytes] = await storageBucket().file(path, { generation: metadata.generation }).download({ start: 0, end: maximum });
+    if (bytes.length !== size || bytes.length > maximum) throw new HttpsError("failed-precondition", "تعذر قراءة مرفق الهوية كاملاً.");
+    const valid = contentType === "image/jpeg" ? bytes.subarray(0, 3).equals(Buffer.from([255, 216, 255]))
+      : contentType === "image/png" ? bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+        : bytes.subarray(0, 4).toString() === "RIFF" && bytes.subarray(8, 12).toString() === "WEBP";
+    if (!valid) throw new HttpsError("failed-precondition", "محتوى مرفق الهوية لا يطابق نوع الصورة.");
+    return { dataUrl: `data:${contentType};base64,${bytes.toString("base64")}` };
+  } catch (error) {
+    if (error instanceof HttpsError) throw error;
+    if (Number(error.code) === 404) throw new HttpsError("not-found", "ملف الهوية غير موجود في التخزين.");
+    console.warn("Identity image read failed", { code: String(error.code || "unknown").slice(0, 40) });
+    throw new HttpsError("unavailable", "تعذر تحميل مرفق الهوية حالياً. أعد المحاولة.");
+  }
+});
 
 const SUMMARY_FIELDS = [
   "name", "email", "accountType", "status", "specialty", "rank", "manualRank",
