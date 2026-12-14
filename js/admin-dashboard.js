@@ -16,7 +16,7 @@ import {
   where,
   writeBatch
 } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
-import { deleteObject, getDownloadURL, ref } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-storage.js";
+import { deleteObject, ref } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-storage.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-functions.js";
 import { auth, db, functions, storage } from "./firebase.js";
 import { sendOfficialEmail } from "./email-client.js";
@@ -1376,26 +1376,46 @@ function detailField(label, value) {
   return item;
 }
 
-function identityImage(path, label) {
+function identityImage(user, side, label) {
   const wrapper = document.createElement("div");
   wrapper.className = "identity-image";
+  const path = user[side === "front" ? "idFrontPath" : "idBackPath"];
   wrapper.textContent = path ? "" : "لم تُرفع الصورة";
   if (!path) return wrapper;
-  const loader = document.createElement("span");
-  loader.className = "image-loading-dots";
-  loader.innerHTML = "<span><i></i><i></i><i></i></span>";
   wrapper.style.position = "relative";
-  wrapper.appendChild(loader);
-  getDownloadURL(ref(storage, path)).then(url => {
-    const image = document.createElement("img");
-    image.src = url;
-    image.alt = label;
-    image.addEventListener("load", () => loader.remove(), { once: true });
-    image.addEventListener("error", () => loader.remove(), { once: true });
-    wrapper.replaceChildren(image, loader);
-  }).catch(() => {
-    wrapper.textContent = "تعذر تحميل صورة الهوية";
-  });
+  const fail = error => {
+    const code = /^functions\/[a-z-]+$/.test(error?.code || "") ? error.code : "image-load-failed";
+    console.warn("Identity image display failed", { code });
+    const messages = {
+      "functions/permission-denied": "لا تملك صلاحية عرض مرفقات التوثيق.",
+      "functions/unauthenticated": "انتهت جلسة الدخول. سجل الدخول مجدداً.",
+      "functions/not-found": "صورة الهوية غير متاحة أو أزيلت من الطلب.",
+      "functions/failed-precondition": "بيانات مرفق الهوية غير مكتملة أو نوع الصورة غير مدعوم."
+    };
+    wrapper.textContent = messages[code] || "تعذر تحميل صورة الهوية. أعد المحاولة.";
+    wrapper.setAttribute("aria-busy", "false");
+    wrapper.appendChild(button("إعادة المحاولة", "secondary-button", load));
+  };
+  const load = async () => {
+    const loader = document.createElement("span");
+    loader.className = "image-loading-dots";
+    loader.setAttribute("role", "status");
+    loader.setAttribute("aria-label", "جاري تحميل صورة الهوية");
+    loader.innerHTML = "<span><i></i><i></i><i></i></span>";
+    wrapper.replaceChildren(loader);
+    wrapper.setAttribute("aria-busy", "true");
+    try {
+      const { data } = await httpsCallable(functions, "getAdminIdentityImage")({ userId: user.id, side });
+      if (!/^data:image\/(jpeg|png|webp);base64,/.test(data?.dataUrl || "")) throw new Error("Invalid identity image response");
+      const image = document.createElement("img");
+      image.alt = label;
+      image.addEventListener("load", () => { loader.remove(); wrapper.setAttribute("aria-busy", "false"); }, { once: true });
+      image.addEventListener("error", fail, { once: true });
+      wrapper.replaceChildren(image, loader);
+      image.src = data.dataUrl;
+    } catch (error) { fail(error); }
+  };
+  load();
   return wrapper;
 }
 
@@ -1459,7 +1479,7 @@ function openUserModal(userId) {
     title.textContent = "مستندات التحقق";
     const images = document.createElement("div");
     images.className = "identity-grid";
-    images.append(identityImage(user.idFrontPath, "الوجه الأمامي للهوية"), identityImage(user.idBackPath, "الوجه الخلفي للهوية"));
+    images.append(identityImage(user, "front", "الوجه الأمامي للهوية"), identityImage(user, "back", "الوجه الخلفي للهوية"));
     section.append(title, images);
     elements.modalBody.appendChild(section);
   }
