@@ -5,6 +5,12 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { runtime } = require("./support/workflow-runtime.cjs");
 
+test("admin identity rollout has a versioned entry module so cached scripts cannot hide the fix", () => {
+  const html = fs.readFileSync(path.resolve(__dirname, "../../dashboard.html"), "utf8");
+  assert.match(html, /src="js\/admin-dashboard\.js\?v=[a-z0-9-]+"/);
+  assert.equal((html.match(/src="js\/admin-dashboard\.js/g) || []).length, 1);
+});
+
 function fixture(extra = {}) {
   const r = runtime({ "users/seller123": { accountType: "freelancer", status: "pending", idFrontPath: "identity/seller123/front", idBackPath: "identity/seller123/back" }, ...extra });
   for (const side of ["front", "back"]) r.files.set(`identity/seller123/${side}`, { size: 16, contentType: "image/png", generation: "1" });
