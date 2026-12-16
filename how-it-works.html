@@ -395,31 +395,6 @@
       font-size: 0.95rem;
     }
 
-    /* ========== Video Section ========== */
-    .video-section {
-      padding: 4rem 0;
-      background: var(--bg-primary);
-    }
-
-    .video-thumbnail {
-      background: var(--card-bg);
-      border-radius: 20px;
-      padding: 3rem;
-      text-align: center;
-      border: 1px solid var(--border-color);
-      cursor: pointer;
-      transition: var(--transition);
-    }
-
-    .video-thumbnail:hover {
-      box-shadow: 0 20px 40px var(--shadow-color);
-    }
-
-    .play-icon {
-      font-size: 4rem;
-      margin-bottom: 1rem;
-    }
-
     /* ========== CTA Section ========== */
     .cta-section {
       background: linear-gradient(135deg, var(--primary), var(--primary-dark));
@@ -500,7 +475,7 @@
   </style>
   <link rel="stylesheet" href="css/site-header.css">
   <link rel="icon" type="image/svg+xml" href="assets/brand/logo-icon.svg">
-  <link rel="stylesheet" href="css/brand.css">
+  <link rel="stylesheet" href="css/brand.css?v=20261216-social">
   <script src="js/latin-digits.js"></script>
 </head>
 <body>
@@ -636,16 +611,6 @@
     </div>
   </section>
 
-  <section class="video-section">
-    <div class="container">
-      <div class="video-thumbnail" onclick="alert('سيتم تشغيل الفيديو التعريفي هنا')">
-        <div class="play-icon">▶️</div>
-        <h3 style="color:var(--text-heading);">شاهد شرحاً سريعاً</h3>
-        <p style="color:var(--text-secondary);">فيديو دقيقتين يشرح كل ما تحتاج معرفته</p>
-      </div>
-    </div>
-  </section>
-
   <div class="container">
     <div class="cta-section">
       <h2>🎯 جاهز للبدء؟</h2>
@@ -682,6 +647,6 @@
       }
     }
   </script>
-  <script type="module" src="js/site-header.js"></script>
+  <script type="module" src="js/site-header.js?v=20261216-social"></script>
 </body>
 </html>

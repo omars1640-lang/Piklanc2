@@ -33,3 +33,43 @@ function ensureFooterCopy() {
 }
 
 ensureFooterCopy();
+
+function ensureFooterSocials() {
+  if (document.querySelector(".piklance-footer-socials")) return;
+  // Never select modal or form-action footers in the dashboards.
+  let footer = document.querySelector("body > footer.footer, body > footer.blog-footer, body > footer.legal-footer, body > footer.piklance-global-footer");
+  if (!footer) {
+    footer = document.createElement("footer");
+    footer.className = "piklance-social-footer";
+    document.body.appendChild(footer);
+  }
+  const nav = document.createElement("nav");
+  nav.className = "piklance-footer-socials";
+  nav.setAttribute("aria-label", "حسابات PikLance على وسائل التواصل");
+  const links = [
+    ["facebook", "فيسبوك", "https://www.facebook.com/piklance/"],
+    ["instagram", "إنستاغرام", "https://www.instagram.com/piklance"],
+    ["whatsapp", "واتساب", "https://wa.link/07lhno"]
+  ];
+  links.forEach(([icon, label, href]) => {
+    const link = document.createElement("a");
+    link.href = href;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.setAttribute("aria-label", label);
+    link.title = label;
+    const image = document.createElement("img");
+    image.src = new URL(`../assets/icons/light/social-${icon}.svg`, import.meta.url).href;
+    image.alt = "";
+    image.width = 24;
+    image.height = 24;
+    image.setAttribute("aria-hidden", "true");
+    link.appendChild(image);
+    nav.appendChild(link);
+  });
+  const copyright = footer.querySelector(".footer-bottom, small");
+  if (copyright) copyright.before(nav);
+  else footer.appendChild(nav);
+}
+
+ensureFooterSocials();

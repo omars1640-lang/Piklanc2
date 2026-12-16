@@ -194,7 +194,7 @@ test("maintenance/prelaunch never query public content and retain the client adm
       assert.equal(result.code, 503);
       assert.match(result.body, new RegExp(`data-platform-mode="${mode}" data-platform-access="pending"`));
       assert.match(result.body, /html\[data-platform-access="pending"\] body/);
-      assert.ok(result.body.includes('src="js/site-header.js"'));
+      assert.match(result.body, /src="js\/site-header\.js(?:\?[^\"]*)?"/);
       assert.doesNotMatch(result.body, /<h1[^>]*>معرض أعمال للمبتدئين|<h1[^>]*>تعليق صوتي إعلاني/);
       assert.deepEqual(db.calls, ["platformSettings/general"]);
       assert.equal(result.headers["Retry-After"], "300");

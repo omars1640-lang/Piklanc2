@@ -104,6 +104,47 @@
   .admin-brand .piklance-brand-logo { width: 112px; }
 }
 
+.piklance-footer-socials {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100%;
+  padding: 16px 0;
+}
+.piklance-footer-socials a {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  margin: 0 !important;
+  padding: 8px;
+  border: 1px solid #ded9ef;
+  border-radius: 12px;
+  background: #fff;
+  opacity: 1 !important;
+  box-sizing: border-box;
+}
+.piklance-footer-socials a:hover { background: #f0ecff; }
+.piklance-footer-socials a:focus-visible { outline: 3px solid #8c71ed; outline-offset: 3px; }
+.piklance-footer-socials img {
+  display: block;
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+  filter: none !important;
+}
+.piklance-social-footer { width: 100%; text-align: center; }
+body[data-no-global-footer="true"] > .piklance-social-footer .piklance-footer-socials { padding: 4px 0; }
+body[data-no-global-footer="true"] .messages-page { height: calc(100dvh - 144px); }
+@media (max-width: 760px) {
+  body[data-no-global-footer="true"] .messages-page { height: calc(100dvh - 120px); }
+}
+
 .pagination-load-more {
   display: flex;
   justify-content: center;
