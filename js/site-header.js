@@ -1,5 +1,5 @@
 import "./cookie-consent.js";
-import "./footer-copy.js";
+import "./footer-copy.js?v=20261216-social";
 import "./platform-guard.js";
 
 const header = document.querySelector(".site-header");
