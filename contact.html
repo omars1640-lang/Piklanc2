@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="ar" dir="rtl" data-theme="light">
 <head>
   <style id="theme-bootstrap">html{background:#f8f9fd}html[data-theme="dark"]{background:#121218}</style>
@@ -273,7 +273,8 @@
   <section class="page-header">
     <div class="container">
       <h1>تواصل معنا</h1>
-      <p>فريق الدعم جاهز للإجابة على استفساراتك على مدار الساعة</p>
+      <p>أرسل استفسارك لفريق الدعم أو تواصل معنا مباشرة عبر واتساب</p>
+      <a href="https://wa.link/07lhno" class="btn btn-primary" target="_blank" rel="noopener noreferrer">تواصل معنا عبر واتساب</a>
     </div>
   </section>
 
@@ -312,37 +313,38 @@
         <div>
           <h2 class="form-title">أرسل لنا رسالة</h2>
           <p class="form-subtitle">املأ النموذج وسنعود إليك في أقرب وقت</p>
-          <form onsubmit="event.preventDefault(); handleSubmit()">
+          <form id="contactForm">
             <div class="form-row">
               <div class="form-group">
                 <label>الاسم *</label>
-                <input type="text" class="form-control" id="name" placeholder="أدخل اسمك الكامل" required>
+                <input type="text" class="form-control" id="name" placeholder="أدخل اسمك الكامل" minlength="2" maxlength="100" required>
               </div>
               <div class="form-group">
                 <label>البريد الإلكتروني *</label>
-                <input type="email" class="form-control" id="email" placeholder="example@email.com" required>
+                <input type="email" class="form-control" id="email" placeholder="example@email.com" maxlength="160" required>
               </div>
             </div>
             <div class="form-row">
               <div class="form-group">
                 <label>رقم الهاتف</label>
-                <input type="text" class="form-control" id="phone" placeholder="09xxxxxxxx">
+                <input type="tel" class="form-control" id="phone" placeholder="09xxxxxxxx" maxlength="40">
               </div>
               <div class="form-group">
                 <label>الموضوع</label>
                 <select class="form-control" id="subject">
-                  <option>استفسار عام</option>
-                  <option>دعم فني</option>
-                  <option>مبيعات وشراكات</option>
-                  <option>شكوى أو ملاحظة</option>
+                  <option value="general">استفسار عام</option>
+                  <option value="technical">دعم فني</option>
+                  <option value="general">مبيعات وشراكات</option>
+                  <option value="report">شكوى أو ملاحظة</option>
                 </select>
               </div>
             </div>
             <div class="form-group">
               <label>الرسالة *</label>
-              <textarea class="form-control" id="message" placeholder="اكتب رسالتك هنا..." required></textarea>
+              <textarea class="form-control" id="message" placeholder="اكتب رسالتك هنا..." minlength="3" maxlength="3000" required></textarea>
             </div>
-            <button type="submit" class="btn btn-primary" style="width:100%;">إرسال الرسالة</button>
+            <button id="contactSubmit" type="submit" class="btn btn-primary" style="width:100%;">إرسال الرسالة</button>
+            <p id="contactStatus" role="status" aria-live="polite"></p>
           </form>
         </div>
         <div class="contact-info-side">
@@ -427,17 +429,6 @@
   </footer>
 
   <script>
-    function handleSubmit() {
-      const name = document.getElementById('name').value.trim();
-      const email = document.getElementById('email').value.trim();
-      const message = document.getElementById('message').value.trim();
-      if (!name || !email || !message) {
-        alert('يرجى ملء الحقول المطلوبة');
-        return;
-      }
-      alert('نموذج الدعم غير مربوط بخدمة إرسال بعد. لم يتم إرسال الرسالة.');
-    }
-
     function closeModal() {
       document.getElementById('successModal').classList.remove('active');
     }
@@ -450,5 +441,6 @@
     }
   </script>
   <script type="module" src="js/site-header.js"></script>
+  <script type="module" src="js/contact-form.js?v=20261216"></script>
 </body>
 </html>

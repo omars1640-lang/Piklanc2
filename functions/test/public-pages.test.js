@@ -71,6 +71,29 @@ async function request(handler, url, { method = "GET", headers = { host: "piklan
 }
 function handler(db = database()) { return createPublicPageHandler(db, template); }
 
+test("public commission is rendered from platform settings on every marketing page", async () => {
+  for (const fee of [17, 0, 20]) {
+    const db = database({ "platformSettings/general": { platformFeePercent: fee } });
+    for (const route of ["/", "/about.html", "/faq.html"]) {
+      const result = await request(handler(db), route);
+      assert.equal(result.code, 200);
+      if (route === "/") {
+        assert.match(result.body, new RegExp(`id="homePlatformFee"[^>]*>${fee}%</span>`));
+        assert.doesNotMatch(result.body, /stat-loading[^>]*id="homePlatformFee"/);
+      }
+      if (route === "/about.html") {
+        assert.ok(result.body.includes(`id="aboutStoryPlatformFee">${fee}%</span>`));
+        assert.ok(result.body.includes(`id="aboutPlatformFee">${fee}%</div>`));
+        assert.doesNotMatch(result.body, /id="aboutCategoryCount"[^>]*>0</);
+      }
+      if (route === "/faq.html") {
+        assert.ok(result.body.includes(`عمولة المنصة الأساسية ${fee}%`));
+        assert.doesNotMatch(result.body, /صافي أرباحك 80/);
+      }
+    }
+  }
+});
+
 test("every public static route has one canonical, description and an immediately visible server decision", async () => {
   for (const route of Object.keys(PAGE_DESCRIPTIONS)) {
     const result = await request(handler(), route + "?utm_source=test");
