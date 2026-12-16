@@ -1,5 +1,6 @@
 import { collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/12.16.0/firebase-firestore.js";
 import { db } from "./firebase.js";
+import { renderPublicFee } from "./public-platform-info.js";
 
 const faqSections = {
   buyer: { label: "للمشترين", icon: "faq-buyers" },
@@ -74,6 +75,10 @@ function questionItem(question) {
   answer.className = "faq-answer";
   const copy = document.createElement("p");
   copy.textContent = question.answer;
+  if (/عمولة/.test(question.question) && /(?:نسبة|كم|قيمة)/.test(question.question)) {
+    copy.dataset.platformCommission = "";
+    copy.textContent = "تُحتسب العمولة حسب إعدادات المنصة والخصومات المطبقة على حسابك، وتظهر تفاصيلها ضمن العملية.";
+  }
   answer.appendChild(copy);
   control.addEventListener("click", () => window.toggleFAQ(control));
   item.append(control, answer);
@@ -102,6 +107,7 @@ function renderFaq(items) {
     section.append(heading, ...group.questions.map(questionItem));
     return section;
   }));
+  void renderPublicFee();
 }
 
 function mergeLegacyFaqItems(items) {

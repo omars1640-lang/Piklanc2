@@ -1,3 +1,8 @@
+import { renderPublicFee, renderPublicCategoryCount } from "./public-platform-info.js";
+
+void renderPublicFee();
+void renderPublicCategoryCount();
+
 const categoryAliases = {
   "تصميم": "design", design: "design",
   "برمجة": "code", "برمجة وتطوير": "code", web: "code", code: "code",
@@ -414,8 +419,6 @@ async function loadHomeData() {
       getDoc(doc(db, "platformSettings", "general"))
     ]);
     const settings = settingsSnapshot.exists() ? settingsSnapshot.data() : {};
-    const feePercent = Number(settings.platformFeePercent ?? 20);
-    setStatValue("homePlatformFee", `${feePercent.toLocaleString("en-US")}%`);
     const services = (await Promise.all(servicesSnapshot.docs.map(async item => {
       const service = { id: item.id, ...item.data() };
       if (!service.imageUrl && service.imagePath) {
@@ -450,8 +453,6 @@ async function loadHomeData() {
       return [key, counts.reduce((sum, count) => sum + count, 0)];
     }));
     const categoryCounts = Object.fromEntries(categoryEntries);
-    const availableCategories = Object.values(categoryCounts).filter(Boolean).length;
-    setStatValue("homeCategoriesCount", availableCategories.toLocaleString("en-US"));
     document.getElementById("homeHeroFreelancers").textContent = freelancerCount
       ? `${freelancerCount.toLocaleString("en-US")} مستقل موثّق وجاهز للعمل`
       : "كن من أوائل المستقلين على PikLance";
@@ -475,7 +476,7 @@ async function loadHomeData() {
     }
   } catch (error) {
     console.error("Unable to load homepage marketplace data", error);
-    ["homeFreelancersCount", "homeServicesCount", "homeCategoriesCount", "homePlatformFee"].forEach(id => setStatValue(id, "—"));
+    ["homeFreelancersCount", "homeServicesCount"].forEach(id => setStatValue(id, "—"));
     featured.innerHTML = '<div class="testimonial-card" style="grid-column:1/-1;text-align:center"><p class="testimonial-text">تعذر تحميل الخدمات حالياً. حاول تحديث الصفحة.</p></div>';
   }
 }

@@ -6,15 +6,7 @@ import { db, storage } from "./firebase.js";
 import { resolveProfileAvatar } from "./avatar-utils.js";
 import { appendUnique } from "./pagination-ui.js";
 
-const categoryAliases = {
-  design: "design", code: "code", web: "code", programming: "code",
-  write: "write", writing: "write", market: "market", marketing: "market",
-  audio: "audio", video: "video",
-  "تصميم": "design", "برمجة": "code", "برمجة وتطوير": "code",
-  "كتابة": "write", "كتابة وترجمة": "write",
-  "تسويق": "market", "تسويق رقمي": "market",
-  "صوتيات": "audio", "فيديو": "video", "فيديو وأنيميشن": "video"
-};
+import { categoryFilterValue, categoryOptions } from "./category-catalog.js";
 
 const categoryLabels = {
   design: "تصميم", code: "برمجة", write: "كتابة",
@@ -30,20 +22,6 @@ const state = {
 };
 const $ = id => document.getElementById(id);
 
-function categoryFilterValue(value) {
-  const raw = String(value || "").trim();
-  const normalized = raw.toLowerCase();
-  if (!raw) return "other";
-  if (categoryAliases[raw]) return categoryAliases[raw];
-  if (categoryAliases[normalized]) return categoryAliases[normalized];
-  if (raw.includes("تصميم")) return "design";
-  if (raw.includes("برمج") || raw.includes("تطوير")) return "code";
-  if (raw.includes("كتاب") || raw.includes("ترجم")) return "write";
-  if (raw.includes("تسويق")) return "market";
-  if (raw.includes("صوت")) return "audio";
-  if (raw.includes("فيديو") || raw.includes("أنيميشن") || raw.includes("مونتاج")) return "video";
-  return normalized.replace(/[^a-z0-9\u0600-\u06ff]+/g, "-").replace(/^-|-$/g, "") || "other";
-}
 
 function normalizedCategory(value) {
   return categoryLabels[categoryFilterValue(value)] || String(value || "").trim() || "أخرى";
@@ -223,11 +201,7 @@ async function loadServices(reset = true) {
     if (categoriesSnapshot) {
       state.categories = categoriesSnapshot.docs.map(item => ({ id: item.id, ...item.data() }));
       const categorySelect = $("categoryFilter");
-      const options = new Map([...categorySelect.options].slice(1).map(option => [option.value, option.textContent]));
-      state.categories.forEach(item => {
-        const label = String(item.name || item.label || "").trim();
-        if (label) options.set(categoryFilterValue(item.slug || label), label);
-      });
+      const options = categoryOptions(state.categories);
       categorySelect.replaceChildren(new Option("كل الفئات", "all"), ...[...options].map(([value, label]) => new Option(label, value)));
     }
     const visibleDocs = snapshot.docs.slice(0, FETCH_SIZE);

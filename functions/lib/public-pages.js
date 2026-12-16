@@ -286,6 +286,20 @@ function createPublicPageHandler(database, template = readTemplate, timeoutMs = 
       const config = settings.exists ? settings.data() : {};
       const mode = config.maintenanceMode === true ? "maintenance" : config.prelaunchMode === true ? "prelaunch" : "open";
       html = markAccess(html, mode);
+      // Use the same setting as order pricing before the first browser paint.
+      const fee = Number(config.platformFeePercent ?? 20);
+      if (Number.isFinite(fee) && fee >= 0 && fee <= 100) {
+        const formatted = `${fee.toLocaleString("en-US")}%`;
+        if (route === "/") {
+          html = element(html, "homePlatformFee", formatted);
+          html = openingTag(html, "homePlatformFee", tag => tag.replace(/\bstat-loading\b/g, "").replace(/\saria-label="[^"]*"/, ""));
+        }
+        if (route === "/about.html") {
+          html = element(html, "aboutPlatformFee", formatted);
+          html = element(html, "aboutStoryPlatformFee", formatted);
+        }
+        if (route === "/faq.html") html = element(html, "faqCommissionAnswer", `عمولة المنصة الأساسية ${formatted}. قد تنخفض بحسب الخصومات أو الأكواد المطبقة على حسابك، وتظهر العمولة الفعلية ضمن تفاصيل العملية.`);
+      }
       if (mode !== "open") {
         // Don't serialize public content while closed. The unchanged auth guard can still admit admins/early access.
         response.set("X-Robots-Tag", "noindex, follow").set("Retry-After", "300");
